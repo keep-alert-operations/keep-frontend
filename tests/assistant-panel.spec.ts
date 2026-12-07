@@ -1,0 +1,571 @@
+import { expect, test } from "@playwright/test";
+import {
+  answer,
+  assignProposal,
+  chatId,
+  composer,
+  decided,
+  feedAlerts,
+  otherTenant,
+  panel,
+  paragraph,
+  proposalTurn,
+  setup,
+  sse,
+  tenant,
+  userMessage,
+} from "./assistant-fixtures";
+
+const feed = `/tenants/${tenant}/alerts`;
+const tile = (page: import("@playwright/test").Page) =>
+  page.getByRole("button", { name: "Assistant", exact: true });
+
+/**
+ * Requirements: REV-79; assistant 2, 11; verification Keep assistant 2. When
+ * the status says the assistant is off, the rail has no tile and Ctrl+/ does
+ * nothing; Keep works as usual.
+ */
+test("an assistant that is off shows no tile and ignores Ctrl+/", async ({
+  page,
+}) => {
+  const recorded = await setup(page, {
+    status: { enabled: false, provider: null, can_change: false },
+  });
+  await page.goto(feed);
+  await expect(page.getByText(feedAlerts()[0].message as string)).toBeVisible();
+  await expect.poll(() => recorded.status.length).toBeGreaterThan(0);
+  await expect(tile(page)).toHaveCount(0);
+  await page.keyboard.press("Control+/");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page.locator("#assistant")).toHaveCount(0);
+});
+
+/**
+ * Requirements: REV-79; assistant 2. The rail tile and Ctrl+/ toggle the
+ * panel from anywhere, the composer included; opening focuses the composer and
+ * closing returns focus to the opener. Escape closes; an open menu keeps
+ * Ctrl+/ for itself.
+ */
+test("the tile and Ctrl+/ toggle the panel and move focus", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(feed);
+  const button = tile(page);
+  await expect(button).toHaveAttribute("aria-keyshortcuts", "Control+/");
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+
+  await button.click();
+  await expect(panel(page)).toBeVisible();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(composer(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toBeHidden();
+  await expect(button).toBeFocused();
+
+  const search = page.getByLabel("Search text");
+  await search.focus();
+  await page.keyboard.press("Control+/");
+  await expect(composer(page)).toBeFocused();
+  await page.keyboard.press("Control+/");
+  await expect(panel(page)).toBeHidden();
+  await expect(search).toBeFocused();
+
+  await page
+    .getByRole("button", { name: `Actions for ${feedAlerts()[0].message}` })
+    .click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Control+/");
+  await expect(panel(page)).toBeHidden();
+});
+
+/**
+ * Requirements: REV-79; assistant 2. At 1,180px and wider the panel docks at
+ * 392px, the page narrows and the Feed drops its Incident column; below that
+ * it floats over the page, which keeps its width and columns.
+ */
+test("the panel docks on wide screens and floats on narrow ones", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(feed);
+  const incident = page.getByRole("columnheader", { name: "Incident" });
+  await expect(incident).toBeVisible();
+  await tile(page).click();
+  await expect(panel(page)).toHaveClass(/asst-docked/);
+  const box = await panel(page).boundingBox();
+  expect(box?.width).toBe(392);
+  expect(box?.x).toBe(1440 - 392);
+  await expect(incident).toHaveCount(0);
+  const main = await page.locator("#main-content").boundingBox();
+  expect((main?.x ?? 0) + (main?.width ?? 0)).toBeLessThanOrEqual(1440 - 392);
+  // The bulk bar stays centred on the narrower page: (76 + 1048) / 2.
+  await page
+    .getByRole("checkbox", { name: `Select ${feedAlerts()[0].message}` })
+    .check();
+  const bar = await page
+    .getByRole("toolbar", { name: "Bulk actions" })
+    .boundingBox();
+  expect(Math.abs((bar?.x ?? 0) + (bar?.width ?? 0) / 2 - 562)).toBeLessThan(2);
+  await page
+    .getByRole("checkbox", { name: `Select ${feedAlerts()[0].message}` })
+    .uncheck();
+  await panel(page)
+    .getByRole("button", { name: "Close the assistant" })
+    .click();
+  await expect(incident).toBeVisible();
+
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await tile(page).click();
+  await expect(panel(page)).toHaveClass(/asst-overlay/);
+  await expect(incident).toBeVisible();
+  const wide = await page.locator("#main-content").boundingBox();
+  expect((wide?.x ?? 0) + (wide?.width ?? 0)).toBeGreaterThan(1024 - 392);
+});
+
+/**
+ * Requirements: REV-79; assistant 2, 5. The header says what the assistant
+ * sees, following the Feed's applied view and the screen; each message
+ * carries that context, with the Feed's CEL, and never puts it in the URL.
+ */
+test("the panel names the screen and sends it as context", async ({ page }) => {
+  const recorded = await setup(page);
+  await page.goto(feed);
+  await tile(page).click();
+  const sees = panel(page).getByText("Sees your screen:");
+  await expect(sees).toContainText("Feed (5 alerts)");
+  await page.getByRole("button", { name: "Firing", exact: true }).click();
+  await expect(sees).toContainText("Feed · Firing");
+
+  await composer(page).fill("Which of these are new?");
+  await composer(page).press("Enter");
+  await expect(panel(page).getByText("Done.")).toBeVisible();
+  expect(recorded.created).toHaveLength(1);
+  expect(recorded.messages[0].path).toBe(
+    `/api/tenants/${tenant}/assistant/chats/${chatId}/messages`,
+  );
+  expect(recorded.messages[0].body).toMatchObject({
+    text: "Which of these are new?",
+    context: {
+      section: "alerts",
+      feed: {
+        cel: '(true) && (display_status == "firing")',
+        q: "",
+        include_suppressed: false,
+      },
+    },
+  });
+  expect(recorded.messages[0].body.command_id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(page.url()).toMatch(new RegExp(`/tenants/${tenant}/alerts$`));
+
+  const first = feedAlerts()[0];
+  await page.getByRole("link", { name: `Open ${first.message}` }).click();
+  await expect(sees).toContainText(`Alert · ${first.message}`);
+  await composer(page).fill("Why is this firing?");
+  await composer(page).press("Enter");
+  await expect.poll(() => recorded.messages.length).toBe(2);
+  expect(recorded.messages[1].body.context).toEqual({
+    section: "alerts",
+    alert_id: first.id,
+  });
+});
+
+/**
+ * Requirements: REV-79; assistant 1. A viewer is told that changes need edit
+ * access, gets only question suggestions and a matching hint.
+ */
+test("viewers see that changes need edit access", async ({ page }) => {
+  await setup(page, { role: "view" });
+  await page.goto(feed);
+  await tile(page).click();
+  await expect(
+    panel(page).getByText(
+      "You have view access in Payments, so changes need someone with edit access.",
+    ),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByText("View access: I can find and explain, not change."),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: "What changed in the last hour?" }),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: /assign them to me/ }),
+  ).toHaveCount(0);
+  await expect(composer(page)).toHaveAttribute(
+    "placeholder",
+    "Ask about Payments…",
+  );
+});
+
+/**
+ * Requirements: REV-79; assistant 9; verification Keep assistant 15. History
+ * lists the user's chats with what happened in each, and opening one shows
+ * its messages and every card in its final state.
+ */
+test("history lists chats and reopens one with its final cards", async ({
+  page,
+}) => {
+  const partial = decided(assignProposal(), "partial");
+  const cancelled = {
+    ...assignProposal(1, { id: "p-cancelled", message_id: "m4" }),
+    state: "cancelled",
+    title: "Assign 1 alert to you",
+  };
+  await setup(page, {
+    chats: () => [
+      {
+        id: chatId,
+        title: "Critical alerts nobody owns",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        applied_items: 3,
+        pending_proposals: 0,
+      },
+      {
+        id: "c2",
+        title: "Hold alerts for the deploy",
+        created_at: "2026-12-06T09:00:00Z",
+        updated_at: "2026-12-06T09:00:00Z",
+        applied_items: 0,
+        pending_proposals: 1,
+      },
+      {
+        id: "c3",
+        title: "What changed overnight",
+        created_at: "2026-12-01T09:00:00Z",
+        updated_at: "2026-12-01T09:00:00Z",
+        applied_items: 0,
+        pending_proposals: 0,
+      },
+    ],
+    chat: (id) =>
+      id === chatId
+        ? {
+            id,
+            title: "Critical alerts nobody owns",
+            created_at: "2026-12-07T09:00:00Z",
+            updated_at: "2026-12-07T09:00:00Z",
+            messages: [
+              userMessage("m1", "Take the critical alerts nobody owns"),
+              answer("m2", [paragraph("I found 4 critical alerts.")]),
+              userMessage("m3", "And the refund one"),
+              answer("m4", [paragraph("Omer owns it already.")]),
+            ],
+            proposals: [partial, cancelled],
+          }
+        : undefined,
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await panel(page)
+    .getByRole("button", { name: "Your chats from the last 30 days" })
+    .click();
+  await expect(
+    panel(page).getByRole("heading", { name: "Your chats" }),
+  ).toBeVisible();
+  const list = panel(page).getByRole("list", { name: "Your chats" });
+  await expect(list.getByRole("button")).toHaveCount(3);
+  await expect(list.getByRole("button").nth(0)).toContainText(
+    "3 changes approved",
+  );
+  await expect(list.getByRole("button").nth(1)).toContainText(
+    "Waiting for approval",
+  );
+  await expect(list.getByRole("button").nth(2)).toContainText("Questions only");
+  await expect(
+    panel(page).getByText(
+      "Only you can see your chats. Each one is deleted 30 days after its last message.",
+    ),
+  ).toBeVisible();
+  await panel(page)
+    .getByRole("textbox", { name: "Search your chats" })
+    .fill("deploy");
+  await expect(list.getByRole("button")).toHaveCount(1);
+  await panel(page)
+    .getByRole("textbox", { name: "Search your chats" })
+    .fill("");
+
+  await list
+    .getByRole("button", { name: /Critical alerts nobody owns/ })
+    .click();
+  await expect(
+    panel(page).getByRole("heading", { name: "Assistant" }),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByText("Take the critical alerts nobody owns"),
+  ).toBeVisible();
+  const cards = panel(page).locator("section.cc");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toHaveAttribute("data-proposal-state", "partial");
+  await expect(cards.nth(0)).toContainText("3 of 4 applied");
+  await expect(cards.nth(0)).toContainText(
+    "Not applied: Omer Katz took it 20 seconds before you approved.",
+  );
+  await expect(cards.nth(1)).toHaveAttribute(
+    "data-proposal-state",
+    "cancelled",
+  );
+  await expect(
+    panel(page).getByText("Cancelled · nothing changed."),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveCount(0);
+});
+
+/**
+ * Requirements: REV-79; assistant 2, 9. Switching tenant closes the open
+ * chat and shows that tenant's chats; requests go to the new tenant.
+ */
+test("switching tenant clears the open chat", async ({ page }) => {
+  const recorded = await setup(page, {
+    second: true,
+    chats: (id) =>
+      id === otherTenant
+        ? [
+            {
+              id: "s1",
+              title: "Storage capacity question",
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              applied_items: 0,
+              pending_proposals: 0,
+            },
+          ]
+        : [],
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill("What's firing right now?");
+  await composer(page).press("Enter");
+  await expect(panel(page).getByText("Done.")).toBeVisible();
+
+  await page.getByLabel("Tenant", { exact: true }).selectOption(otherTenant);
+  await expect(page).toHaveURL(new RegExp(`/tenants/${otherTenant}/alerts$`));
+  await expect(
+    panel(page).getByRole("heading", { name: "Your chats" }),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: /Storage capacity question/ }),
+  ).toBeVisible();
+  await expect(panel(page).getByText("What's firing right now?")).toHaveCount(
+    0,
+  );
+  expect(recorded.status).toContain(otherTenant);
+  await panel(page).getByRole("button", { name: "New chat" }).click();
+  await expect(
+    panel(page).getByText("What do you need in Storage?"),
+  ).toBeVisible();
+});
+
+/**
+ * Requirements: REV-79; assistant 2, 6. The whole flow works from the
+ * keyboard: open, ask, approve, close, with focus visible where it lands.
+ */
+test("keyboard only: open, ask, approve and close", async ({ page }) => {
+  const recorded = await setup(page, {
+    turn: (body) => ({ stream: proposalTurn(String(body.text)) }),
+    command: (operation, id) =>
+      operation === "approve" && id === assignProposal().id
+        ? { json: decided(assignProposal(), "applied") }
+        : undefined,
+  });
+  await page.goto(feed);
+  await page.getByLabel("Search text").focus();
+  await page.keyboard.press("Control+/");
+  await expect(composer(page)).toBeFocused();
+  await page.keyboard.type("Take the critical alerts nobody owns");
+  await page.keyboard.press("Enter");
+  const approve = panel(page).getByRole("button", {
+    name: "Approve 4 changes",
+  });
+  await expect(approve).toBeVisible();
+
+  await composer(page).focus();
+  let reached = false;
+  for (let step = 0; step < 40 && !reached; step++) {
+    await page.keyboard.press("Shift+Tab");
+    reached = await approve.evaluate((node) => node === document.activeElement);
+  }
+  expect(reached).toBe(true);
+  const outline = await approve.evaluate(
+    (node) => getComputedStyle(node).outlineStyle,
+  );
+  expect(outline).not.toBe("none");
+  await page.keyboard.press("Enter");
+  await expect(panel(page).getByText("Done · 4 of 4 applied")).toBeVisible();
+  expect(recorded.commands.map((item) => item.operation)).toEqual(["approve"]);
+
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toBeHidden();
+  await expect(page.getByLabel("Search text")).toBeFocused();
+});
+
+/**
+ * Requirements: REV-79; assistant 4, 10. The composer sends on Enter, keeps
+ * Shift+Enter for a new line, counts near the 4,000-character limit and sends
+ * nothing more while a turn runs; Stop ends the turn.
+ */
+test("the composer sends, counts and waits for the running turn", async ({
+  page,
+}) => {
+  let release: () => void = () => {};
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  const recorded = await setup(page, {
+    turn: (body, index) => ({
+      wait: index === 0 ? hold : undefined,
+      stream: sse(
+        ["turn", { user_message: userMessage(`u${index}`, String(body.text)) }],
+        ["message", { message: answer(`a${index}`, [paragraph("Answer.")]) }],
+        ["done", {}],
+      ),
+    }),
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  const box = composer(page);
+  await box.fill("First line");
+  await box.press("Shift+Enter");
+  await box.pressSequentially("second line");
+  await expect(box).toHaveValue("First line\nsecond line");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await expect(panel(page).getByText("Working…")).toBeVisible();
+  await expect(
+    panel(page).getByText(
+      "Working on your message. You can type the next one.",
+    ),
+  ).toBeVisible();
+  await box.fill("Next question");
+  const send = panel(page).getByRole("button", { name: "Send" });
+  await expect(send).toBeDisabled();
+  await box.press("Enter");
+  expect(recorded.messages).toHaveLength(1);
+  release();
+  await expect(panel(page).getByText("Answer.")).toBeVisible();
+  await expect(send).toBeEnabled();
+  await box.press("Enter");
+  await expect.poll(() => recorded.messages.length).toBe(2);
+  expect(recorded.messages[0].body.text).toBe("First line\nsecond line");
+
+  await box.fill("x".repeat(3601));
+  await expect(panel(page).getByText("3,601 / 4,000")).toBeVisible();
+  await expect(box).toHaveAttribute("maxlength", "4000");
+});
+
+/**
+ * Requirements: REV-79; assistant 10; verification Keep assistant 13. A model
+ * that can't be reached ends the turn with a readable error; the user's
+ * message is kept and Try again sends it again as a new message.
+ */
+test("model unavailable shows the error and Try again resends", async ({
+  page,
+}) => {
+  const recorded = await setup(page, {
+    turn: (body, index) =>
+      index === 0
+        ? {
+            stream: sse(
+              ["turn", { user_message: userMessage("u0", String(body.text)) }],
+              ["step", { id: "s1", state: "failed", label: "Asked the model" }],
+              [
+                "error",
+                {
+                  code: "assistant_model_unavailable",
+                  message: "The model endpoint did not answer.",
+                },
+              ],
+              ["done", {}],
+            ),
+          }
+        : {
+            stream: sse(
+              ["turn", { user_message: userMessage("u1", String(body.text)) }],
+              ["message", { message: answer("a1", [paragraph("Back now.")]) }],
+              ["done", {}],
+            ),
+          },
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill("What changed in the last hour?");
+  await composer(page).press("Enter");
+  const alert = panel(page).getByRole("alert");
+  await expect(alert).toContainText("The assistant isn't reachable right now");
+  await expect(alert).toContainText("nothing was changed");
+  await expect(panel(page).locator(".ai-me")).toHaveText(
+    "What changed in the last hour?",
+  );
+  await panel(page).getByRole("button", { name: "Try again" }).click();
+  await expect(panel(page).getByText("Back now.")).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: "Try again" }),
+  ).toHaveCount(0);
+  expect(recorded.messages).toHaveLength(2);
+  expect(recorded.messages[1].body.text).toBe("What changed in the last hour?");
+  expect(recorded.messages[1].body.command_id).not.toBe(
+    recorded.messages[0].body.command_id,
+  );
+});
+
+/**
+ * Requirements: REV-79; assistant 10; verification Keep assistant 13. A busy
+ * assistant (429 with Retry-After) leaves the message unsent with the wait
+ * named; the other refusals read as plain sentences too.
+ */
+test("a busy assistant says when to try again", async ({ page }) => {
+  await setup(page, {
+    turn: (_body, index) =>
+      index === 0
+        ? {
+            status: 429,
+            headers: { "Retry-After": "10" },
+            json: {
+              error: { code: "assistant_busy", message: "Too many turns." },
+            },
+          }
+        : {
+            status: 503,
+            json: {
+              error: {
+                code: "assistant_not_configured",
+                message: "The assistant is not configured.",
+              },
+            },
+          },
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill("What's firing right now?");
+  await composer(page).press("Enter");
+  const notice = panel(page).getByRole("status").filter({
+    hasText: "The assistant is busy",
+  });
+  await expect(notice).toContainText("Try again in 10 seconds.");
+  await expect(panel(page).getByText("Not sent")).toBeVisible();
+  await panel(page).getByRole("button", { name: "Try again" }).click();
+  await expect(
+    panel(page).getByText("The assistant is turned off"),
+  ).toBeVisible();
+  await expect(panel(page).getByText("The assistant is busy")).toHaveCount(0);
+  await expect(
+    panel(page).getByRole("button", { name: "Try again" }),
+  ).toHaveCount(0);
+});
+
+/**
+ * Requirements: REV-79; assistant 2. A status that can't be read leaves the
+ * assistant off without disturbing the page.
+ */
+test("an unreadable status keeps the assistant off", async ({ page }) => {
+  await setup(page, { status: "error" });
+  await page.goto(feed);
+  await expect(page.getByText(feedAlerts()[0].message as string)).toBeVisible();
+  await expect(tile(page)).toHaveCount(0);
+  // Next's route announcer is an empty alert; no error notice is shown.
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(
+    0,
+  );
+});

@@ -1,0 +1,674 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  answer,
+  assignProposal,
+  chatId,
+  composer,
+  decided,
+  feedAlerts,
+  incidentId,
+  me,
+  panel,
+  paragraph,
+  principal,
+  proposalTurn,
+  setup,
+  sse,
+  tenant,
+  userMessage,
+  type Options,
+  type Recorded,
+  type Row,
+} from "./assistant-fixtures";
+
+const feed = `/tenants/${tenant}/alerts`;
+const ask = "Take the critical alerts nobody owns and assign them to me";
+const card = (page: Page) => panel(page).locator("section.cc");
+
+/** Opens the panel on the Feed and asks for the four critical alerts. */
+async function propose(
+  page: Page,
+  options: Options = {},
+  proposal: Record<string, unknown> = assignProposal(),
+) {
+  const recorded = await setup(page, {
+    turn: (body) => ({ stream: proposalTurn(String(body.text), proposal) }),
+    ...options,
+  });
+  await page.goto(feed);
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await composer(page).fill(ask);
+  await composer(page).press("Enter");
+  await expect(card(page).first()).toBeVisible();
+  return recorded;
+}
+
+/** The Feed after the approval: the applied alerts are acknowledged by me. */
+function assignInFeed(recorded: Recorded, count: number) {
+  recorded.alerts = recorded.alerts.map((row, index) =>
+    index < count
+      ? { ...row, assignee_id: principal, assignee_display_name: me }
+      : row,
+  );
+}
+
+/**
+ * Requirements: REV-79; assistant 4, 5, 6; verification Keep assistant 4. A
+ * turn shows its steps, then the answer and a change card with the old and
+ * new Status and Owner of every alert; nothing runs before approval.
+ */
+test("a turn shows its steps, then the change card with old and new values", async ({
+  page,
+}) => {
+  const recorded = await propose(page);
+  const log = panel(page).getByRole("log").or(panel(page).locator(".ai-log"));
+  await expect(log.getByText(ask)).toBeVisible();
+  await expect(log.getByText("Read your view: Feed")).toBeVisible();
+  await expect(log.getByText("Searched alerts")).toBeVisible();
+  await expect(
+    log.locator("code", {
+      hasText: 'severity == "critical" && assignee_id == null',
+    }),
+  ).toBeVisible();
+  await expect(
+    log.getByText("I found 4 critical alerts nobody owns."),
+  ).toBeVisible();
+
+  const proposal = card(page);
+  await expect(proposal).toHaveAttribute("data-proposal-state", "pending");
+  await expect(
+    proposal.getByRole("heading", { name: "Assign 4 alerts to you" }),
+  ).toBeVisible();
+  await expect(proposal).toContainText("Needs approval");
+  const items = proposal.locator(".cc-item");
+  await expect(items).toHaveCount(4);
+  const first = items.first();
+  await expect(
+    first.getByRole("link", { name: feedAlerts()[0].message as string }),
+  ).toBeVisible();
+  await expect(first.locator(".dl").nth(0)).toHaveText(
+    /Status\s*was Firing\s*Acknowledged/,
+  );
+  await expect(first.locator(".dl").nth(1)).toHaveText(
+    /Owner\s*was Unassigned\s*DL\s*Dana Levi \(you\)/,
+  );
+  await expect(proposal).toContainText(
+    "Each alert's history will say “via assistant”.",
+  );
+  await expect(
+    proposal.getByRole("button", { name: "Approve 4 changes" }),
+  ).toBeVisible();
+  expect(recorded.commands).toHaveLength(0);
+});
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 5, 16.
+ * Approving ticks each applied item, and the Feed shows the changed Status
+ * and Owner cells highlighted with a note under the table.
+ */
+test("approving ticks every item and highlights the changed Feed cells", async ({
+  page,
+}) => {
+  let recorded!: Recorded;
+  recorded = await propose(page, {
+    command: (operation) => {
+      if (operation !== "approve") return undefined;
+      assignInFeed(recorded, 4);
+      return { json: decided(assignProposal(), "applied") };
+    },
+  });
+  const queries = recorded.alertQueries.length;
+  await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  await expect(card(page)).toContainText("Applied");
+  await expect(card(page).getByRole("img", { name: "Applied" })).toHaveCount(4);
+  await expect(panel(page).getByText("Done · 4 of 4 applied")).toBeVisible();
+  await expect(
+    panel(page).getByText(
+      "Each change is in its history, marked “via assistant”.",
+    ),
+  ).toBeVisible();
+  expect(recorded.commands).toHaveLength(1);
+  expect(recorded.commands[0].body).toEqual({
+    command_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
+  expect(recorded.alertQueries.length).toBeGreaterThan(queries);
+
+  const alerts = feedAlerts();
+  for (const alert of alerts.slice(0, 4)) {
+    const row = page.locator(`[data-alert-id="${alert.id}"]`);
+    await expect(row.locator('[data-field="status"] .cell-chg')).toHaveText(
+      "Acknowledged",
+    );
+    await expect(row.locator('[data-field="owner"] .cell-chg')).toHaveText(
+      "Dana Levi (you)",
+    );
+  }
+  await expect(
+    page.locator(`[data-alert-id="${alerts[4].id}"] .cell-chg`),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Highlighted cells were changed by the assistant just now"),
+  ).toBeVisible();
+});
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 6. When one
+ * alert changed hands before approval, three apply and the card says why the
+ * fourth didn't, with its current values.
+ */
+test("a partial approval names the item that was not applied and why", async ({
+  page,
+}) => {
+  let recorded!: Recorded;
+  recorded = await propose(page, {
+    command: (operation) => {
+      if (operation !== "approve") return undefined;
+      assignInFeed(recorded, 3);
+      return { json: decided(assignProposal(), "partial") };
+    },
+  });
+  await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "partial");
+  await expect(card(page)).toContainText("3 of 4 applied");
+  await expect(card(page).getByRole("img", { name: "Applied" })).toHaveCount(3);
+  const last = card(page).locator(".cc-item").last();
+  await expect(last).toContainText(
+    "Not applied: Omer Katz took it 20 seconds before you approved.",
+  );
+  await expect(last.locator(".dl")).toHaveText(
+    /Now\s*Acknowledged\s*·\s*OK\s*Omer Katz/,
+  );
+  await expect(
+    panel(page).getByRole("status").filter({ hasText: "3 of 4 applied" }),
+  ).toContainText("One couldn't be applied");
+  await expect(page.locator('[data-field="status"] .cell-chg')).toHaveCount(3);
+});
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 11. Cancel
+ * ends the proposal; nothing changes and the Feed shows no highlight.
+ */
+test("cancel leaves everything as it was", async ({ page }) => {
+  const recorded = await propose(page, {
+    command: (operation) =>
+      operation === "cancel"
+        ? { json: { ...assignProposal(), state: "cancelled" } }
+        : undefined,
+  });
+  await card(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "cancelled");
+  await expect(card(page).locator(".ai-chip")).toHaveText("Cancelled");
+  await expect(
+    panel(page).getByText("Cancelled · nothing changed."),
+  ).toBeVisible();
+  await expect(card(page).getByRole("button")).toHaveCount(0);
+  expect(recorded.commands.map((item) => item.operation)).toEqual(["cancel"]);
+  await expect(page.locator(".cell-chg")).toHaveCount(0);
+});
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 11. When
+ * nothing could be applied, Prepare it again builds a new proposal from the
+ * current state, which needs approval again; the old card stays as it was.
+ */
+test("nothing applied offers Prepare it again", async ({ page }) => {
+  const again = assignProposal(4, { id: "p-again", message_id: "m5" });
+  const recorded = await propose(page, {
+    command: (operation) =>
+      operation === "approve"
+        ? { json: decided(assignProposal(), "not_applied") }
+        : operation === "prepare-again"
+          ? {
+              json: {
+                message: answer("m5", [
+                  paragraph("I prepared it again from what's there now."),
+                ]),
+                proposal: again,
+              },
+            }
+          : undefined,
+  });
+  await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+  await expect(card(page).first()).toHaveAttribute(
+    "data-proposal-state",
+    "not_applied",
+  );
+  await expect(card(page).first().locator(".ai-chip")).toHaveText(
+    "Not applied",
+  );
+  await expect(card(page).first().locator(".cc-why").first()).toHaveText(
+    "Omer Katz took it 20 seconds before you approved.",
+  );
+  await panel(page).getByRole("button", { name: "Prepare it again" }).click();
+  await expect(
+    panel(page).getByText("I prepared it again from what's there now."),
+  ).toBeVisible();
+  await expect(card(page)).toHaveCount(2);
+  await expect(card(page).nth(1)).toHaveAttribute(
+    "data-proposal-state",
+    "pending",
+  );
+  await expect(
+    card(page).nth(1).getByRole("button", { name: "Approve 4 changes" }),
+  ).toBeVisible();
+  await expect(card(page).nth(0)).toHaveAttribute(
+    "data-proposal-state",
+    "not_applied",
+  );
+  expect(recorded.commands.map((item) => item.operation)).toEqual([
+    "approve",
+    "prepare-again",
+  ]);
+});
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 16. A long
+ * change shows five items, then Show all.
+ */
+test("a long change folds after five items", async ({ page }) => {
+  await propose(page, {}, assignProposal(7));
+  const items = card(page).locator(".cc-item");
+  await expect(items).toHaveCount(5);
+  const more = card(page).getByRole("button", { name: "Show all 7" });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  await expect(items).toHaveCount(7);
+  await expect(
+    card(page).getByRole("button", { name: "Show fewer" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    card(page).getByRole("button", { name: "Approve 7 changes" }),
+  ).toBeVisible();
+});
+
+/**
+ * Requirements: REV-79; assistant 7; verification Keep assistant 11. Undo of
+ * an applied change prepares the inverse change, which needs approval.
+ */
+test("Undo prepares the inverse change for approval", async ({ page }) => {
+  const inverse = {
+    ...assignProposal(1, { id: "p-undo", message_id: "m6" }),
+    title: "Undo: give the alert back",
+    icon: "undo",
+    undo_of: assignProposal().id,
+    items: [
+      {
+        index: 0,
+        kind: "alert.unassign",
+        target: {
+          type: "alert",
+          id: feedAlerts()[0].id,
+          title: feedAlerts()[0].message,
+          severity: "critical",
+        },
+        fields: [
+          {
+            label: "Status",
+            kind: "status",
+            old: "acknowledged",
+            new: "firing",
+          },
+          {
+            label: "Owner",
+            kind: "person",
+            old: { id: principal, name: me, is_you: true },
+            new: null,
+          },
+        ],
+      },
+    ],
+  };
+  const recorded = await propose(page, {
+    command: (operation) =>
+      operation === "approve"
+        ? { json: decided(assignProposal(), "applied") }
+        : operation === "undo"
+          ? {
+              json: {
+                message: answer("m6", [
+                  paragraph("This puts the alert back as it was."),
+                ]),
+                proposal: inverse,
+              },
+            }
+          : undefined,
+  });
+  await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+  await panel(page).getByRole("button", { name: "Undo" }).click();
+  await expect(card(page)).toHaveCount(2);
+  const undo = card(page).nth(1);
+  await expect(
+    undo.getByRole("heading", { name: "Undo: give the alert back" }),
+  ).toBeVisible();
+  await expect(undo).toHaveAttribute("data-proposal-state", "pending");
+  await expect(undo.locator(".dl").nth(1)).toHaveText(
+    /Owner\s*was DL\s*Dana Levi \(you\)\s*Unassigned/,
+  );
+  await expect(
+    undo.getByRole("button", { name: "Approve 1 change" }),
+  ).toBeVisible();
+  expect(recorded.commands.map((item) => item.operation)).toEqual([
+    "approve",
+    "undo",
+  ]);
+});
+
+/**
+ * Requirements: REV-79; assistant 6. The proposed note can be edited before
+ * approval; the edit goes with the approval as `edits`.
+ */
+test("editing the note before approval sends the edit", async ({ page }) => {
+  const note = {
+    ...assignProposal(1),
+    title: "Add a note to Settlement degraded",
+    icon: "note",
+    items: [
+      {
+        index: 0,
+        kind: "incident.note_add",
+        target: {
+          type: "incident",
+          id: incidentId,
+          title: "Settlement degraded",
+        },
+        editable: "text",
+        fields: [
+          {
+            label: "Note",
+            kind: "note",
+            text: "Handover: the EU acquirer is retrying.",
+          },
+        ],
+      },
+    ],
+  };
+  const recorded = await propose(
+    page,
+    {
+      command: (operation, _id, body) =>
+        operation === "approve"
+          ? {
+              json: {
+                ...decided(note, "applied"),
+                can_undo: false,
+                items: [
+                  {
+                    ...note.items[0],
+                    fields: [
+                      {
+                        label: "Note",
+                        kind: "note",
+                        text: (body.edits as Row[])[0].text,
+                      },
+                    ],
+                    result: { outcome: "applied" },
+                  },
+                ],
+              },
+            }
+          : undefined,
+    },
+    note,
+  );
+  await expect(card(page)).toContainText(`New note · by ${me}`);
+  await card(page).getByRole("button", { name: "Edit note" }).click();
+  const text = card(page).getByRole("textbox", { name: "Note text" });
+  await expect(text).toHaveValue("Handover: the EU acquirer is retrying.");
+  await text.fill("Handover: retries stopped at 08:40.");
+  await card(page).getByRole("button", { name: "Approve and add" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  await expect(card(page)).toContainText("Handover: retries stopped at 08:40.");
+  expect(recorded.commands[0].body).toMatchObject({
+    edits: [{ index: 0, text: "Handover: retries stopped at 08:40." }],
+  });
+});
+
+/**
+ * Requirements: REV-79; assistant 6; incident operations 1. A new incident's
+ * severity is never defaulted: Approve waits until the user chooses one,
+ * which goes with the approval.
+ */
+test("a new incident needs a chosen severity before approval", async ({
+  page,
+}) => {
+  const create = {
+    ...assignProposal(1),
+    title: "Create an incident",
+    icon: "incident",
+    items: [
+      {
+        index: 0,
+        kind: "incident.create",
+        target: { type: "incident", title: "Settlement batch failures" },
+        editable: "severity",
+        fields: [
+          { label: "Title", kind: "text", new: "Settlement batch failures" },
+          { label: "Status", kind: "incident_status", new: "open" },
+        ],
+      },
+    ],
+  };
+  const recorded = await propose(
+    page,
+    {
+      command: (operation) =>
+        operation === "approve"
+          ? { json: { ...decided(create, "applied"), can_undo: false } }
+          : undefined,
+    },
+    create,
+  );
+  await expect(card(page).locator("dl.kv")).toContainText(
+    "Settlement batch failures",
+  );
+  await expect(card(page).locator("dl.kv")).toContainText("Open");
+  const approve = card(page).getByRole("button", {
+    name: "Approve and create",
+  });
+  await expect(approve).toBeDisabled();
+  await expect(card(page)).toContainText("Choose a severity to approve.");
+  const severities = card(page).getByRole("radio");
+  await expect(severities).toHaveText(["Critical", "High", "Medium", "Low"]);
+  await card(page).getByRole("radio", { name: "High" }).click();
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  expect(recorded.commands[0].body).toMatchObject({
+    edits: [{ index: 0, severity: "high" }],
+  });
+});
+
+/**
+ * Requirements: REV-79; assistant 5; shared system contracts 7. An approval
+ * that failed without an answer is retried with the same command id.
+ */
+test("a retried approval keeps its command id", async ({ page }) => {
+  let attempt = 0;
+  const recorded = await propose(page, {
+    command: (operation) => {
+      if (operation !== "approve") return undefined;
+      attempt += 1;
+      return attempt === 1
+        ? {
+            status: 503,
+            json: {
+              error: { code: "unavailable", message: "Try again shortly." },
+            },
+          }
+        : { json: decided(assignProposal(), "applied") };
+    },
+  });
+  const approve = card(page).getByRole("button", { name: "Approve 4 changes" });
+  await approve.click();
+  await expect(card(page)).toContainText("Try again shortly.");
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "pending");
+  await approve.click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  expect(recorded.commands).toHaveLength(2);
+  expect(recorded.commands[1].body.command_id).toBe(
+    recorded.commands[0].body.command_id,
+  );
+});
+
+/**
+ * Requirements: REV-79; assistant 4. A proposal too large for its event
+ * arrives as a reference, and the panel reads the chat to show it.
+ */
+test("an oversized proposal is read from the chat", async ({ page }) => {
+  const proposal = assignProposal();
+  await propose(
+    page,
+    {
+      turn: (body) => ({
+        stream: sse(
+          ["turn", { user_message: userMessage("m1", String(body.text)) }],
+          ["message", { message: answer("m2", [paragraph("Here it is.")]) }],
+          ["proposal", { proposal_id: proposal.id, truncated: true }],
+          ["done", {}],
+        ),
+      }),
+      chat: (id) =>
+        id === chatId
+          ? {
+              id,
+              title: "Critical alerts",
+              created_at: "2026-12-07T09:00:00Z",
+              updated_at: "2026-12-07T09:00:00Z",
+              messages: [
+                userMessage("m1", ask),
+                answer("m2", [paragraph("Here it is.")]),
+              ],
+              proposals: [proposal],
+            }
+          : undefined,
+    },
+    proposal,
+  );
+  await expect(
+    card(page).getByRole("heading", { name: "Assign 4 alerts to you" }),
+  ).toBeVisible();
+  await expect(panel(page).getByText("Here it is.")).toHaveCount(1);
+});
+
+/**
+ * Requirements: REV-79; assistant 2, 5. Show in Feed opens the Feed with the
+ * answer's CEL as a temporary view: the address stays the plain Feed and
+ * nothing is saved. The panel and its chat follow the user there.
+ */
+test("Show in Feed applies the CEL without changing the URL", async ({
+  page,
+}) => {
+  const cel = 'severity == "critical" && assignee_id == null';
+  const recorded = await setup(page, {
+    turn: (body) => ({
+      stream: sse(
+        ["turn", { user_message: userMessage("m1", String(body.text)) }],
+        [
+          "message",
+          {
+            message: answer("m2", [
+              paragraph("4 critical alerts have no owner."),
+              {
+                kind: "cel",
+                cel,
+                context: "feed",
+                valid: true,
+                matches: 4,
+              },
+              {
+                kind: "actions",
+                items: [{ kind: "show_in_feed", label: "Show in Feed", cel }],
+              },
+            ]),
+          },
+        ],
+        ["done", {}],
+      ),
+    }),
+  });
+  const first = feedAlerts()[0];
+  await page.goto(`/tenants/${tenant}/alerts/${first.id}`);
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await composer(page).fill("Which critical alerts have no owner?");
+  await composer(page).press("Enter");
+  await expect(
+    panel(page).getByText("Checked by Keep · matches 4 alerts now"),
+  ).toBeVisible();
+  await panel(page).getByRole("button", { name: "Show in Feed" }).click();
+  await expect(page).toHaveURL(new RegExp(`/tenants/${tenant}/alerts$`));
+  await expect(page.locator(".alerts-filter textarea").first()).toHaveValue(
+    cel,
+  );
+  await expect.poll(() => recorded.alertQueries.at(-1)?.get("cel")).toBe(cel);
+  expect(page.url()).not.toContain("cel");
+  await expect(panel(page)).toBeVisible();
+  await expect(
+    panel(page).getByText("4 critical alerts have no owner."),
+  ).toBeVisible();
+  await expect(panel(page).getByText("Sees your screen:")).toContainText(
+    "Feed (5 alerts)",
+  );
+});
+
+/**
+ * Requirements: REV-79; assistant 8; verification Keep assistant 5. History
+ * entries an approved assistant change wrote keep the user as the actor and
+ * say "via assistant"; others don't.
+ */
+test("alert and incident history mark changes via assistant", async ({
+  page,
+}) => {
+  const first = feedAlerts()[0];
+  await setup(page, {
+    alertHistory: [
+      {
+        id: "h1",
+        kind: "set_assignee",
+        actor_id: principal,
+        actor_display_name: me,
+        recorded_at: "2026-12-07T09:05:00Z",
+        evidence: {
+          before: { assignee_id: null },
+          after: { assignee_id: principal, assignee_display_name: me },
+          context: { via: "assistant", proposal_id: "p1" },
+        },
+      },
+      {
+        id: "h2",
+        kind: "set_acknowledged",
+        actor_display_name: "Omer Katz",
+        recorded_at: "2026-12-07T08:05:00Z",
+        evidence: { after: { acknowledged: true } },
+      },
+    ],
+    incidentActivity: [
+      {
+        id: "a1",
+        kind: "status",
+        actor_display_name: me,
+        recorded_at: "2026-12-07T09:05:00Z",
+        evidence: { status: "investigating", via: "assistant" },
+      },
+      {
+        id: "a2",
+        kind: "status",
+        actor_display_name: "Omer Katz",
+        recorded_at: "2026-12-07T08:05:00Z",
+        evidence: { status: "open" },
+      },
+    ],
+  });
+  await page.goto(`/tenants/${tenant}/alerts/${first.id}`);
+  const assigned = page.locator(".tl-i").filter({ hasText: "Assigned" });
+  await expect(assigned.locator(".via")).toHaveText("via assistant");
+  await expect(assigned).toContainText(me);
+  await expect(page.locator(".tl-i .via")).toHaveCount(1);
+
+  await page.goto(`/tenants/${tenant}/incidents/${incidentId}`);
+  const entries = page.locator("#inc-pane-activity .tl-i");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.nth(0).locator(".via")).toHaveText("via assistant");
+  await expect(entries.nth(0)).toContainText(me);
+  await expect(entries.nth(1).locator(".via")).toHaveCount(0);
+});
