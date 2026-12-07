@@ -11,6 +11,7 @@ import { timestamp } from "@/lib/api";
 import { timezoneLabel } from "@/lib/preset-choices";
 import type { Scope } from "./workspace";
 import { Icon } from "./icons";
+import { useScreenTitle } from "./assistant/context";
 
 export interface Crumb {
   label: string;
@@ -48,6 +49,8 @@ export function Page({
     !["Live hints connected", "Connecting", "Reconciling"].includes(
       scope.liveStatus,
     );
+  // The assistant header says what the user is looking at (REV-79).
+  useScreenTitle(typeof title === "string" ? title : undefined);
   const roleLabel =
     role ??
     `${scope.tenant.role === "view" ? "View" : scope.tenant.role === "admin" ? "Admin" : "Edit"} access`;

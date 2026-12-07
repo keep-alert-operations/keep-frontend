@@ -1,0 +1,1094 @@
+"use client";
+/**
+ * The assistant side panel (REV-79; assistant 2, 4–7, 9–10): header, chat
+ * history, the log of messages, steps, answers and change cards, and the
+ * composer. Docked on the right from 1,180px, a floating layer below that.
+ * Nothing is kept in local storage; an unsent message lives in this tab.
+ */
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { ApiError, message as errorText } from "@/lib/api";
+import {
+  AssistantError,
+  MAX_MESSAGE,
+  createChat,
+  listChats,
+  proposalCommand,
+  readChat,
+  sendMessage,
+  type AnswerAction,
+  type ChatSummary,
+  type Message,
+  type Proposal,
+  type ProposalEdit,
+  type Step,
+} from "@/lib/assistant";
+import { Icon } from "../icons";
+import { ErrorNotice } from "../ui";
+import type { AssistantController } from "./context";
+import {
+  AlertIcon,
+  Blocks,
+  ErrorIcon,
+  Steps,
+  refPath,
+  type Links,
+} from "./answer";
+import { ChangeCard, type CardOperation } from "./change-card";
+
+interface Turn {
+  key: string;
+  text: string;
+  steps: Step[];
+  stored: boolean;
+  answered: boolean;
+}
+interface Notice {
+  key: string;
+  code: string;
+  status?: number;
+  message?: string;
+  retryAfter?: number;
+  /** The message this notice follows; "" puts it before every message. */
+  after: string;
+  /** A message the server never stored, shown as not sent. */
+  userText?: string;
+  retryText?: string;
+  steps?: Step[];
+  retried?: boolean;
+}
+
+const upsert = <T extends { id: string }>(list: T[], value: T) => {
+  const index = list.findIndex((item) => item.id === value.id);
+  if (index < 0) return [...list, value];
+  const next = [...list];
+  next[index] = value;
+  return next;
+};
+const upsertStep = (steps: Step[], step: Step) => {
+  if (!step || typeof step.id !== "string") return steps;
+  const index = steps.findIndex((item) => item.id === step.id);
+  if (index < 0) return [...steps, step];
+  const next = [...steps];
+  next[index] = step;
+  return next;
+};
+
+/** What a failed turn tells the user, and whether Try again makes sense. */
+function noticeCopy(notice: Notice): {
+  title: string;
+  body: string;
+  tone: "err" | "warn";
+  retry: boolean;
+} {
+  switch (notice.code) {
+    case "assistant_model_unavailable":
+      return {
+        title: "The assistant isn't reachable right now",
+        body: "Keep itself is working and nothing was changed. Try again in a minute.",
+        tone: "err",
+        retry: true,
+      };
+    case "assistant_timeout":
+      return {
+        title: "That took too long",
+        body: "I stopped after 90 seconds. Finished steps are kept and nothing was changed.",
+        tone: "err",
+        retry: true,
+      };
+    case "assistant_tool_limit":
+      return {
+        title: "That needed too many steps",
+        body: "I stopped after 12 steps and nothing was changed. Try asking for less at once.",
+        tone: "err",
+        retry: true,
+      };
+    case "assistant_busy":
+      return {
+        title: "The assistant is busy",
+        body: `Too many people are asking right now. Try again in ${notice.retryAfter ?? 10} seconds.`,
+        tone: "warn",
+        retry: true,
+      };
+    case "assistant_turn_running":
+      return {
+        title: "Another message is still running",
+        body: "Wait for it to finish, then send this again.",
+        tone: "warn",
+        retry: true,
+      };
+    case "assistant_not_configured":
+      return {
+        title: "The assistant is turned off",
+        body: "It isn't connected to a model. Everything else in Keep works as usual.",
+        tone: "warn",
+        retry: false,
+      };
+    case "chat_gone":
+      return {
+        title: "This chat is no longer available",
+        body: "Chats are kept for 30 days. Start a new chat to continue.",
+        tone: "warn",
+        retry: false,
+      };
+    case "offline":
+      return {
+        title: "You're offline",
+        body: "Nothing was sent. Check your connection, then try again.",
+        tone: "err",
+        retry: true,
+      };
+    case "network":
+      return {
+        title: "Keep can't be reached",
+        body: "Check your connection, then try again.",
+        tone: "err",
+        retry: true,
+      };
+    case "cut_off":
+      return {
+        title: "The reply was cut off",
+        body: "The connection closed before the answer finished. What finished is shown above.",
+        tone: "err",
+        retry: true,
+      };
+    default:
+      if (notice.status === 422)
+        return {
+          title: "That message can't be sent",
+          body: notice.message || "A message is 1 to 4,000 characters.",
+          tone: "warn",
+          retry: false,
+        };
+      return {
+        title: "The assistant couldn't answer",
+        body: "Nothing was changed. Try again.",
+        tone: "err",
+        retry: true,
+      };
+  }
+}
+
+interface Suggestion {
+  text: string;
+  change?: boolean;
+}
+/** Starting points for the screen the user is on, from the approved mock. */
+function suggestionsFor(section: string, hasId: boolean): Suggestion[] {
+  switch (section) {
+    case "alerts":
+      return hasId
+        ? [
+            { text: "Why is this firing, and has it happened before?" },
+            { text: "Assign this alert to me", change: true },
+            {
+              text: "Add a note that it matches the nightly batch",
+              change: true,
+            },
+          ]
+        : [
+            {
+              text: "Take the critical alerts nobody owns and assign them to me",
+              change: true,
+            },
+            { text: "What changed in the last hour?" },
+            {
+              text: "Make a preset for the firing critical alerts",
+              change: true,
+            },
+            {
+              text: "Hold alerts tonight from 22:00 to 02:00 for a deploy",
+              change: true,
+            },
+          ];
+    case "incidents":
+      return hasId
+        ? [
+            { text: "Catch me up on this incident" },
+            {
+              text: "Write a handover note for the morning shift",
+              change: true,
+            },
+            { text: "Mark this incident as being investigated", change: true },
+          ]
+        : [
+            {
+              text: "How many critical incidents did we have this week compared to last week?",
+            },
+            { text: "Which open incidents have no owner?" },
+          ];
+    case "presets":
+      return [
+        { text: "Which presets have the most firing alerts?" },
+        {
+          text: "Make a preset for firing critical alerts, newest first",
+          change: true,
+        },
+      ];
+    case "dashboards":
+      return [
+        { text: "What is this dashboard counting?" },
+        {
+          text: "Add an open incidents counter, red above 3",
+          change: true,
+        },
+      ];
+    case "correlation-rules":
+      return hasId
+        ? [
+            { text: "Why didn't this rule open an incident last night?" },
+            { text: "Widen this rule's window to 30 minutes", change: true },
+          ]
+        : [{ text: "Which rules opened incidents today?" }];
+    case "maintenance":
+      return [
+        { text: "Which windows are suppressing alerts right now?" },
+        {
+          text: "Hold alerts tonight from 22:00 to 02:00 for a deploy",
+          change: true,
+        },
+      ];
+    case "reports":
+      return [
+        {
+          text: "How many critical incidents did we have this week compared to last week?",
+        },
+      ];
+    default:
+      return [
+        { text: "What's firing right now?" },
+        {
+          text: "Take the critical alerts nobody owns and assign them to me",
+          change: true,
+        },
+      ];
+  }
+}
+
+function chatWhen(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  const time = date.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const day = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(new Date()) - day(date)) / 86400000);
+  if (days <= 0) return `Today, ${time}`;
+  if (days === 1) return `Yesterday, ${time}`;
+  return `${days} days ago`;
+}
+function ChatChip({ chat }: { chat: ChatSummary }) {
+  const applied = Number(chat.applied_items ?? 0);
+  if (applied > 0)
+    return (
+      <span className="ai-chip ok">
+        {applied} change{applied === 1 ? "" : "s"} approved
+      </span>
+    );
+  if (Number(chat.pending_proposals ?? 0) > 0)
+    return <span className="ai-chip warn">Waiting for approval</span>;
+  return <span className="ai-chip n">Questions only</span>;
+}
+
+const ib = (path: string) => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d={path} />
+  </svg>
+);
+
+export function AssistantPanel({
+  controller,
+  navigate,
+}: {
+  controller: AssistantController;
+  navigate: (url: string) => void;
+}) {
+  const tenant = controller.tenant!;
+  const session = controller.session!;
+  const tenantId = tenant.id;
+  const csrf = session.csrf_token;
+  const canChange = controller.status?.can_change === true;
+  const me = session.principal.display_name;
+  const links: Links = { tenantId, navigate };
+
+  const [view, setView] = useState<"chat" | "history">(
+    controller.startWithHistory && controller.open ? "history" : "chat",
+  );
+  const [chatId, setChatId] = useState<string>();
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [turn, setTurn] = useState<Turn>();
+  const [draft, setDraft] = useState("");
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<unknown>();
+  const [chats, setChats] = useState<{
+    loading: boolean;
+    error?: unknown;
+    data?: ChatSummary[];
+  }>({ loading: false });
+  const [query, setQuery] = useState("");
+  const [cardBusy, setCardBusy] = useState<Record<string, CardOperation>>({});
+  const [cardErrors, setCardErrors] = useState<Record<string, unknown>>({});
+
+  const chatRef = useRef<string | undefined>(undefined);
+  const messagesRef = useRef<Message[]>([]);
+  messagesRef.current = messages;
+  const turnRef = useRef<Turn | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const stopped = useRef(false);
+  const createCommand = useRef<string | null>(null);
+  const actionIds = useRef(new Map<string, string>());
+  const alive = useRef(true);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const inputId = useId(),
+    hintId = useId(),
+    searchId = useId();
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  // Opening the panel moves focus to the composer (or the chat search).
+  useEffect(() => {
+    if (!controller.focusRequest) return;
+    const timer = setTimeout(() => {
+      (view === "history" ? search.current : input.current)?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+    // Only a new request moves focus, not a change of view.
+  }, [controller.focusRequest]);
+
+  useEffect(() => {
+    const node = log.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [messages, proposals, notices, turn, view]);
+
+  async function loadChats() {
+    setChats((previous) => ({ ...previous, loading: true, error: undefined }));
+    try {
+      const data = await listChats(tenantId);
+      if (alive.current) setChats({ loading: false, data });
+    } catch (failure) {
+      if (alive.current)
+        setChats((previous) => ({
+          ...previous,
+          loading: false,
+          error: failure,
+        }));
+    }
+  }
+  useEffect(() => {
+    // loadChats reads only the tenant, which keys this panel.
+    if (view === "history") void loadChats();
+  }, [view]);
+
+  function stopTurn() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    turnRef.current = null;
+    setTurn(undefined);
+  }
+  function reset(next?: string) {
+    stopTurn();
+    chatRef.current = next;
+    setChatId(next);
+    setMessages([]);
+    setProposals([]);
+    setNotices([]);
+    setCardBusy({});
+    setCardErrors({});
+    setOpenError(undefined);
+  }
+  function newChat() {
+    reset();
+    setView("chat");
+    setTimeout(() => input.current?.focus(), 0);
+  }
+  async function refresh(id: string) {
+    try {
+      const chat = await readChat(tenantId, id);
+      if (!alive.current || chatRef.current !== id) return;
+      setMessages(Array.isArray(chat.messages) ? chat.messages : []);
+      setProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
+    } catch {
+      /* The log keeps what it showed; the next action rereads. */
+    }
+  }
+  async function openChat(id: string) {
+    reset(id);
+    setView("chat");
+    setOpening(true);
+    try {
+      const chat = await readChat(tenantId, id);
+      if (!alive.current || chatRef.current !== id) return;
+      setMessages(Array.isArray(chat.messages) ? chat.messages : []);
+      setProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
+    } catch (failure) {
+      if (!alive.current || chatRef.current !== id) return;
+      if (failure instanceof ApiError && failure.status === 404) {
+        chatRef.current = undefined;
+        setChatId(undefined);
+        setNotices([
+          { key: crypto.randomUUID(), code: "chat_gone", after: "" },
+        ]);
+      } else setOpenError(failure);
+    } finally {
+      if (alive.current) setOpening(false);
+      setTimeout(() => input.current?.focus(), 0);
+    }
+  }
+
+  async function send(raw: string, retryOf?: string) {
+    const text = raw.trim();
+    if (!text || text.length > MAX_MESSAGE || turnRef.current) return;
+    if (retryOf)
+      setNotices((list) =>
+        list
+          .filter((notice) => notice.key !== retryOf || !notice.userText)
+          .map((notice) =>
+            notice.key === retryOf ? { ...notice, retried: true } : notice,
+          ),
+      );
+    const key = crypto.randomUUID();
+    const local: Turn = {
+      key,
+      text,
+      steps: [],
+      stored: false,
+      answered: false,
+    };
+    turnRef.current = local;
+    setTurn(local);
+    const abort = new AbortController();
+    abortRef.current = abort;
+    stopped.current = false;
+    const current = () => turnRef.current?.key === key;
+    let lastId = messagesRef.current.at(-1)?.id ?? "";
+    let stored = false,
+      answered = false,
+      truncated = false,
+      done = false;
+    let steps: Step[] = [];
+    let failed: Omit<Notice, "key" | "after"> | undefined;
+    let chat = chatRef.current;
+    try {
+      if (!chat) {
+        createCommand.current ??= crypto.randomUUID();
+        const created = await createChat(
+          tenantId,
+          createCommand.current,
+          csrf,
+          abort.signal,
+        );
+        createCommand.current = null;
+        chat = created.id;
+        if (!current()) return;
+        chatRef.current = chat;
+        setChatId(chat);
+      }
+      done = await sendMessage(
+        tenantId,
+        chat,
+        {
+          command_id: crypto.randomUUID(),
+          text,
+          context: controller.screen.context,
+        },
+        csrf,
+        abort.signal,
+        {
+          onTurn(message) {
+            if (!current()) return;
+            stored = true;
+            lastId = message.id;
+            setMessages((list) => upsert(list, message));
+            setTurn((value) =>
+              value?.key === key ? { ...value, stored: true } : value,
+            );
+          },
+          onStep(step) {
+            if (!current()) return;
+            steps = upsertStep(steps, step);
+            setTurn((value) =>
+              value?.key === key
+                ? { ...value, steps: upsertStep(value.steps, step) }
+                : value,
+            );
+          },
+          onMessage(message) {
+            if (!current()) return;
+            answered = true;
+            lastId = message.id;
+            setMessages((list) => upsert(list, message));
+            setTurn((value) =>
+              value?.key === key ? { ...value, answered: true } : value,
+            );
+          },
+          onProposal(proposal) {
+            if (current()) setProposals((list) => upsert(list, proposal));
+          },
+          onTruncated() {
+            truncated = true;
+          },
+          onError(code, message) {
+            failed = { code, message, retryText: text };
+          },
+        },
+      );
+      if (!failed && !done && !abort.signal.aborted)
+        failed = { code: "cut_off", retryText: text };
+    } catch (failure) {
+      if (abort.signal.aborted) {
+        if (!stopped.current || !alive.current) return;
+        failed = { code: "stopped" };
+      } else if (failure instanceof ApiError)
+        failed = {
+          code:
+            failure.status === 404 &&
+            failure.code !== "assistant_not_configured"
+              ? "chat_gone"
+              : failure.code,
+          status: failure.status,
+          message: failure.message,
+          retryAfter:
+            failure instanceof AssistantError ? failure.retryAfter : undefined,
+          retryText: text,
+        };
+      else
+        failed = {
+          code:
+            typeof navigator !== "undefined" && navigator.onLine === false
+              ? "offline"
+              : "network",
+          retryText: text,
+        };
+    } finally {
+      if (turnRef.current?.key === key) {
+        turnRef.current = null;
+        abortRef.current = null;
+        if (alive.current) setTurn(undefined);
+      }
+    }
+    if (!alive.current) return;
+    if (failed) {
+      if (failed.code === "chat_gone") {
+        chatRef.current = undefined;
+        setChatId(undefined);
+      }
+      const notice: Notice = {
+        ...failed,
+        key,
+        after: lastId,
+        userText: stored ? undefined : text,
+        steps: answered ? undefined : steps,
+      };
+      setNotices((list) => [...list, notice]);
+    }
+    if (chat && (truncated || failed?.code === "cut_off" || stopped.current))
+      void refresh(chat);
+  }
+
+  async function command(
+    proposal: Proposal,
+    operation: CardOperation,
+    edits?: ProposalEdit[],
+  ) {
+    if (cardBusy[proposal.id]) return;
+    // An exact retry of the same action reuses its command identity.
+    const idKey = `${proposal.id}:${operation}:${JSON.stringify(edits ?? [])}`;
+    let commandId = actionIds.current.get(idKey);
+    if (!commandId) {
+      commandId = crypto.randomUUID();
+      actionIds.current.set(idKey, commandId);
+    }
+    setCardBusy((value) => ({ ...value, [proposal.id]: operation }));
+    setCardErrors((value) => ({ ...value, [proposal.id]: undefined }));
+    try {
+      const { data } = await proposalCommand(
+        tenantId,
+        proposal.id,
+        operation,
+        commandId,
+        csrf,
+        edits,
+      );
+      actionIds.current.delete(idKey);
+      if (!alive.current) return;
+      if (data && "proposal" in data && "message" in data) {
+        setMessages((list) => upsert(list, data.message));
+        setProposals((list) => upsert(list, data.proposal));
+      } else if (data && "id" in data) {
+        setProposals((list) => upsert(list, data));
+        if (operation === "approve") controller.approved(data);
+      }
+    } catch (failure) {
+      const uncertain = !(failure instanceof ApiError) || failure.status >= 500;
+      if (!uncertain) actionIds.current.delete(idKey);
+      if (!alive.current) return;
+      setCardErrors((value) => ({ ...value, [proposal.id]: failure }));
+      if (
+        failure instanceof ApiError &&
+        failure.code === "proposal_not_pending" &&
+        chatRef.current
+      )
+        void refresh(chatRef.current);
+    } finally {
+      if (alive.current)
+        setCardBusy((value) => {
+          const next = { ...value };
+          delete next[proposal.id];
+          return next;
+        });
+    }
+  }
+
+  function onAction(action: AnswerAction) {
+    if (action.kind === "show_in_feed")
+      controller.showInFeed(action.cel, action.include_suppressed);
+    else if (action.kind === "open") {
+      const href = refPath(tenantId, action.ref);
+      if (href) navigate(href);
+    } else if (action.kind === "reply") void send(action.text);
+  }
+
+  function submit() {
+    if (turnRef.current || !draft.trim()) return;
+    const text = draft;
+    setDraft("");
+    void send(text);
+  }
+
+  const handlers = { onAction, busy: Boolean(turn) };
+  const viewer = !canChange;
+  const empty =
+    !messages.length && !turn && !notices.length && !opening && !openError;
+  const suggestions = suggestionsFor(
+    controller.screen.section,
+    controller.screen.hasId,
+  ).filter((item) => canChange || !item.change);
+  const roleLabel = `${tenant.role === "view" ? "View" : tenant.role === "admin" ? "Admin" : "Edit"} access`;
+  const known = new Set(messages.map((item) => item.id));
+
+  function card(proposal: Proposal) {
+    return (
+      <ChangeCard
+        key={proposal.id}
+        proposal={proposal}
+        links={links}
+        me={me}
+        busy={cardBusy[proposal.id]}
+        error={cardErrors[proposal.id]}
+        replyBusy={Boolean(turn)}
+        onCommand={(operation, edits) =>
+          void command(proposal, operation, edits)
+        }
+        onAction={onAction}
+      />
+    );
+  }
+  function noticeView(notice: Notice) {
+    const copy = noticeCopy(notice);
+    return (
+      <div key={notice.key} className="ai-turn">
+        {notice.userText && (
+          <div className="ai-me ai-me-unsent">
+            {notice.userText}
+            <span className="ai-unsent">Not sent</span>
+          </div>
+        )}
+        {notice.steps && <Steps steps={notice.steps} />}
+        {notice.code === "stopped" ? (
+          <p className="ai-note">Stopped. Finished steps are kept.</p>
+        ) : (
+          <div
+            className={`ai-rcpt ${copy.tone}`}
+            role={copy.tone === "err" ? "alert" : "status"}
+          >
+            {copy.tone === "err" ? <ErrorIcon /> : <AlertIcon />}
+            <div>
+              <b>{copy.title}</b>
+              {copy.body}
+            </div>
+          </div>
+        )}
+        {copy.retry && notice.retryText && !notice.retried && (
+          <div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={Boolean(turn)}
+              onClick={() => void send(notice.retryText!, notice.key)}
+            >
+              Try again
+            </button>
+          </div>
+        )}
+        {notice.code === "chat_gone" && (
+          <div>
+            <button type="button" className="btn btn-sm" onClick={newChat}>
+              Start a new chat
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  const noticesAfter = (id: string) =>
+    notices.filter((notice) => notice.after === id).map(noticeView);
+
+  const filtered = (chats.data ?? []).filter((chat) =>
+    chat.title.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+
+  return (
+    <aside
+      id="assistant"
+      role="complementary"
+      aria-label="Assistant"
+      className={`asst ${controller.docked ? "asst-docked" : "asst-overlay"}`}
+      hidden={!controller.open}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        controller.close();
+      }}
+    >
+      <div className="asst-h">
+        {view === "history" && (
+          <button
+            type="button"
+            className="ai-ib"
+            aria-label="Back to the chat"
+            onClick={() => {
+              setView("chat");
+              setTimeout(() => input.current?.focus(), 0);
+            }}
+          >
+            {ib("M15 18l-6-6 6-6")}
+          </button>
+        )}
+        <h2>{view === "history" ? "Your chats" : "Assistant"}</h2>
+        <span className="role-chip">{roleLabel}</span>
+        <span className="asst-gap" />
+        <button
+          type="button"
+          className="ai-ib"
+          aria-label="Your chats from the last 30 days"
+          aria-pressed={view === "history"}
+          title="Your chats (30 days)"
+          onClick={() => {
+            setView("history");
+            setTimeout(() => search.current?.focus(), 0);
+          }}
+        >
+          {ib("M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2")}
+        </button>
+        <button
+          type="button"
+          className="ai-ib"
+          aria-label="New chat"
+          title="New chat"
+          onClick={newChat}
+        >
+          {ib("M12 5v14M5 12h14")}
+        </button>
+        <button
+          type="button"
+          className="ai-ib"
+          aria-label="Close the assistant"
+          title="Close (Esc)"
+          onClick={controller.close}
+        >
+          {ib("M6 6l12 12M18 6L6 18")}
+        </button>
+      </div>
+      {view === "chat" && (
+        <div className="asst-ctx">
+          {ib(
+            "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+          )}
+          <span>
+            Sees your screen: <b>{controller.screen.label}</b>
+            {controller.screen.detail ? ` ${controller.screen.detail}` : ""}
+          </span>
+        </div>
+      )}
+      {view === "history" ? (
+        <div className="ai-log ai-hist" ref={log}>
+          <div className="ai-search">
+            <Icon name="search" size={14} />
+            <label className="sr-only" htmlFor={searchId}>
+              Search your chats
+            </label>
+            <input
+              id={searchId}
+              ref={search}
+              className="inp"
+              placeholder="Search your chats"
+              value={query}
+              maxLength={200}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          {chats.loading && !chats.data && (
+            <p className="ai-note" role="status">
+              Loading your chats…
+            </p>
+          )}
+          {Boolean(chats.error) && (
+            <div className="ai-hist-err">
+              <ErrorNotice error={chats.error} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void loadChats()}
+              >
+                Try again
+              </button>
+            </div>
+          )}
+          {chats.data && !filtered.length && (
+            <p className="ai-note">
+              {query.trim()
+                ? "No chats match."
+                : "No chats in the last 30 days."}
+            </p>
+          )}
+          {filtered.length > 0 && (
+            <ul className="hist" aria-label="Your chats">
+              {filtered.map((chat) => (
+                <li key={chat.id}>
+                  <button
+                    type="button"
+                    aria-current={chat.id === chatId ? "true" : undefined}
+                    onClick={() => void openChat(chat.id)}
+                  >
+                    <span className="hist-t">{chat.title}</span>
+                    <span className="hist-m">
+                      {chatWhen(chat.updated_at)} <ChatChip chat={chat} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="ai-note ai-fine">
+            Only you can see your chats. Each one is deleted 30 days after its
+            last message.
+          </p>
+        </div>
+      ) : (
+        <div
+          className="ai-log"
+          ref={log}
+          aria-live="polite"
+          aria-busy={Boolean(turn) || opening}
+        >
+          {opening && (
+            <p className="ai-note" role="status">
+              Opening the chat…
+            </p>
+          )}
+          {Boolean(openError) && (
+            <div className="ai-rcpt err" role="alert">
+              <ErrorIcon />
+              <div>
+                <b>The chat couldn&apos;t be opened</b>
+                {errorText(openError)}
+              </div>
+            </div>
+          )}
+          {empty && (
+            <>
+              <div className="ai-empty">
+                <p className="ai-p ai-hello">
+                  What do you need in {tenant.name}?
+                </p>
+                <p className="ai-p ai-muted">
+                  {viewer
+                    ? "Ask about alerts, incidents, presets, dashboards or maintenance. I find things and explain them, with links so you can check."
+                    : "Ask about alerts, incidents, presets, dashboards or maintenance, or tell me what to change. Every change waits for your approval."}
+                </p>
+                {viewer && (
+                  <p className="ai-note">
+                    You have view access in {tenant.name}, so changes need
+                    someone with edit access.
+                  </p>
+                )}
+              </div>
+              {suggestions.length > 0 && (
+                <div className="ai-sugs">
+                  <span className="ai-sugs-l">For this view</span>
+                  {suggestions.map((item) => (
+                    <button
+                      key={item.text}
+                      type="button"
+                      className="ai-sug"
+                      onClick={() => void send(item.text)}
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                      {item.text}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {noticesAfter("")}
+          {messages.map((item) => (
+            <Fragment key={item.id}>
+              {item.role === "user" ? (
+                <div className="ai-me">{item.text}</div>
+              ) : (
+                <div className="ai-msg">
+                  <Steps steps={item.steps ?? []} />
+                  <Blocks
+                    blocks={item.blocks ?? []}
+                    links={links}
+                    handlers={handlers}
+                  />
+                </div>
+              )}
+              {proposals
+                .filter((proposal) => proposal.message_id === item.id)
+                .map(card)}
+              {noticesAfter(item.id)}
+            </Fragment>
+          ))}
+          {proposals
+            .filter((proposal) => !known.has(proposal.message_id))
+            .map(card)}
+          {notices
+            .filter((notice) => notice.after && !known.has(notice.after))
+            .map(noticeView)}
+          {turn && (
+            <div className="ai-turn">
+              {!turn.stored && <div className="ai-me">{turn.text}</div>}
+              {!turn.answered && (
+                <>
+                  <Steps steps={turn.steps} />
+                  {!turn.steps.some((step) => step.state === "running") && (
+                    <p className="ai-step" role="status">
+                      <span className="ai-spin" aria-hidden="true" />
+                      <span>Working…</span>
+                    </p>
+                  )}
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        stopped.current = true;
+                        abortRef.current?.abort();
+                      }}
+                    >
+                      Stop
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {view === "chat" && (
+        <div className="ai-comp">
+          <div className="ai-box">
+            <label className="sr-only" htmlFor={inputId}>
+              Message the assistant
+            </label>
+            <textarea
+              id={inputId}
+              ref={input}
+              rows={2}
+              maxLength={MAX_MESSAGE}
+              value={draft}
+              aria-describedby={hintId}
+              placeholder={
+                viewer
+                  ? `Ask about ${tenant.name}…`
+                  : "Ask, or tell Keep what to change…"
+              }
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  submit();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-p ai-send"
+              aria-label="Send"
+              disabled={Boolean(turn) || !draft.trim()}
+              onClick={submit}
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
+            </button>
+          </div>
+          <p className="ai-hint" id={hintId}>
+            <span>
+              {turn
+                ? "Working on your message. You can type the next one."
+                : viewer
+                  ? "View access: I can find and explain, not change."
+                  : "Changes wait for your approval. Answers can be wrong; check them."}
+            </span>
+            {draft.length > MAX_MESSAGE - 400 && (
+              <span className="ai-count">
+                {draft.length.toLocaleString()} / {MAX_MESSAGE.toLocaleString()}
+              </span>
+            )}
+          </p>
+        </div>
+      )}
+    </aside>
+  );
+}

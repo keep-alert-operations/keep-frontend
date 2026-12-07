@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import {
   ApiError,
   Session,
@@ -22,6 +23,17 @@ import { Icon } from "./icons";
 import { BrandMark } from "./brand-mark";
 import { ThemeSwitch, useTheme } from "./theme-switch";
 import { signInPath } from "@/lib/sign-in";
+import {
+  AssistantProviders,
+  useAssistantController,
+} from "./assistant/context";
+import { AssistantTile } from "./assistant/tile";
+
+// The panel loads only when the assistant is on for the tenant (REV-79).
+const AssistantPanel = dynamic(
+  () => import("./assistant/panel").then((loaded) => loaded.AssistantPanel),
+  { ssr: false },
+);
 
 const sections = [
   ["alerts", "Feed"],
@@ -221,6 +233,15 @@ export function Workspace() {
     window.addEventListener("popstate", leave, true);
     return () => window.removeEventListener("popstate", leave, true);
   }, [dirty, pathname]);
+  // The assistant panel (REV-79) lives above the tenant key so it follows the
+  // user between screens; its chat resets when the tenant changes.
+  const assistant = useAssistantController({
+    tenant,
+    session,
+    section,
+    id,
+    navigate,
+  });
   async function logout() {
     // Sign-out is local only (REV-73; identity configuration 10). Protected
     // client state is cleared at once, even if the request cannot be confirmed.
@@ -348,7 +369,11 @@ export function Workspace() {
   const [adminHome, adminLabel] =
     (tenant && adminTabs(tenant, session)[0]) ?? [];
   return (
-    <div className="shell" data-section={section} data-detail={Boolean(id)}>
+    <div
+      className={`shell${assistant.docked ? " assistant-docked" : ""}`}
+      data-section={section}
+      data-detail={Boolean(id)}
+    >
       <aside className="rail">
         <a
           href="/"
@@ -391,6 +416,9 @@ export function Workspace() {
             ))}
         </nav>
         <div className="rail-bottom">
+          {tenant && assistant.enabled && (
+            <AssistantTile controller={assistant} />
+          )}
           {tenant && adminHome && (
             <a
               href={`/tenants/${tenant.id}/${adminHome}`}
@@ -434,16 +462,18 @@ export function Workspace() {
       <main id="main-content">
         <ErrorNotice error={error} />
         {tenant ? (
-          <TenantWorkspace
-            key={`${tenant.id}:${epoch}`}
-            tenant={tenant}
-            session={session}
-            onDenied={onDenied}
-            navigate={navigate}
-            setDirty={setDirty}
-            section={section}
-            id={id}
-          />
+          <AssistantProviders controller={assistant}>
+            <TenantWorkspace
+              key={`${tenant.id}:${epoch}`}
+              tenant={tenant}
+              session={session}
+              onDenied={onDenied}
+              navigate={navigate}
+              setDirty={setDirty}
+              section={section}
+              id={id}
+            />
+          </AssistantProviders>
         ) : (
           <div className="empty" style={{ margin: 24 }}>
             <h1>Tenant unavailable</h1>
@@ -454,6 +484,13 @@ export function Workspace() {
           </div>
         )}
       </main>
+      {tenant && assistant.enabled && (
+        <AssistantPanel
+          key={`${tenant.id}:${epoch}`}
+          controller={assistant}
+          navigate={navigate}
+        />
+      )}
     </div>
   );
 }

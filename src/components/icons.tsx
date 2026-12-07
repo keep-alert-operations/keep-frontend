@@ -10,6 +10,8 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
     reports: "M3 20h18M6 20v-7M11 20V6M16 20v-10M21 20V4",
     operators: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z",
     search: "M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
+    assistant:
+      "M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12zM8.5 10.5h7M8.5 14h4.5",
     refresh: "M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M18 18a8 8 0 0 1-14-6",
     arrow: "M5 12h14M13 6l6 6-6 6",
     plus: "M12 5v14M5 12h14",
