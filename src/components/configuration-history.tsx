@@ -32,6 +32,7 @@ import {
 } from "@/lib/incident-counts";
 import { ErrorNotice } from "./ui";
 import { NavLink, Page } from "./page";
+import { ViaAssistant, viaAssistant } from "./assistant/via";
 
 /** "dark teal" for a palette name; a custom color keeps its hex (REV-64). */
 const historyColor = (color: string) =>
@@ -53,6 +54,8 @@ interface Activity {
   after_revision: string;
   changed_fields: string[] | null;
   recorded_at: string;
+  /** "assistant" when an approved assistant change wrote it (REV-79). */
+  via?: string | null;
 }
 interface Detail {
   definition: Record<string, unknown>;
@@ -493,9 +496,18 @@ export function ConfigurationHistory({
                         )}
                       </span>
                       <span className="small muted">
-                        {summary && summary !== "unavailable"
-                          ? `${activityVerb(summary.kind)} by ${actorName(summary)} · `
-                          : ""}
+                        {summary && summary !== "unavailable" && (
+                          <>
+                            {activityVerb(summary.kind)} by {actorName(summary)}
+                            {viaAssistant(summary.via) && (
+                              <>
+                                {" "}
+                                <ViaAssistant />
+                              </>
+                            )}
+                            {" · "}
+                          </>
+                        )}
                         <span className="mono">
                           {timestamp(revision.recorded_at)}
                         </span>
@@ -565,7 +577,14 @@ export function ConfigurationHistory({
                   {retained.activity ? (
                     <span className="small muted">
                       {activityVerb(retained.activity.kind)} by{" "}
-                      {actorName(retained.activity)} ·{" "}
+                      {actorName(retained.activity)}
+                      {viaAssistant(retained.activity.via) && (
+                        <>
+                          {" "}
+                          <ViaAssistant />
+                        </>
+                      )}{" "}
+                      ·{" "}
                       <span className="mono">
                         {timestamp(retained.activity.recorded_at)}
                       </span>{" "}

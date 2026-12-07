@@ -29,6 +29,7 @@ import {
   TicketLinkDialog,
   TicketPill,
 } from "./incident-ticket";
+import { ViaAssistant, viaAssistant } from "./assistant/via";
 
 /** Routes the incident list, creation form and incident detail. */
 export function IncidentPages(scope: Scope & { section: string; id?: string }) {
@@ -945,6 +946,14 @@ function IncidentDetail({ scope, id }: { scope: Scope; id: string }) {
                       <div className="tl-m">
                         {timestamp(row.recorded_at ?? row.created_at)} ·{" "}
                         {line.who}
+                        {viaAssistant(
+                          (row.evidence as Record<string, unknown> | null)?.via,
+                        ) && (
+                          <>
+                            {" "}
+                            <ViaAssistant />
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>

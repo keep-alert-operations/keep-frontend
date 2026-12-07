@@ -5,6 +5,7 @@ import { ApiError, display, request, type RecordData } from "@/lib/api";
 import { useSearchResource } from "@/lib/search-resource";
 import { alertVocabulary, type SortItem } from "@/lib/preset-choices";
 import type { Scope } from "./workspace";
+import type { ChangedField } from "./assistant/context";
 import { AlertTable } from "./alert-table";
 import { Menu } from "./ui";
 import { personLabel, RelativeTime } from "./page";
@@ -450,6 +451,8 @@ export function AlertGroups({
   evaluated,
   onRemember,
   footnote,
+  hide,
+  changed,
 }: {
   scope: Scope;
   field: GroupField;
@@ -466,6 +469,9 @@ export function AlertGroups({
   evaluated?: boolean;
   onRemember: (ids: string[], current: string) => void;
   footnote?: ReactNode;
+  /** More columns to leave out of every group, besides the grouped field. */
+  hide?: string[];
+  changed?: (id: string, field: ChangedField) => boolean;
 }) {
   const { groups, meta } = state;
   const total = meta?.total;
@@ -540,7 +546,7 @@ export function AlertGroups({
                   columns={columns}
                   sort={sort}
                   onSort={onSort}
-                  hide={field}
+                  hide={hide ? [field, ...hide] : field}
                   label={`Alerts: ${text}`}
                   selectAllLabel={`Select all shown in ${text}`}
                   selection={selection}
@@ -549,6 +555,7 @@ export function AlertGroups({
                   onLinkIncident={onLinkIncident}
                   command={command}
                   busy={busy}
+                  changed={changed}
                 />
                 {(group.next_cursor || group.expanded) && (
                   <div className="ag-foot">
