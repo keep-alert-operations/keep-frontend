@@ -8,6 +8,7 @@ import {
   feedAlerts,
   incidentId,
   me,
+  omer,
   panel,
   paragraph,
   principal,
@@ -828,4 +829,314 @@ test("alert and incident history mark changes via assistant", async ({
   await expect(entries.nth(0).locator(".via")).toHaveText("via assistant");
   await expect(entries.nth(0)).toContainText(me);
   await expect(entries.nth(1).locator(".via")).toHaveCount(0);
+});
+
+const ruleId = "00000000-0000-4000-8000-000000000401";
+/**
+ * keep-api's `rule.edit` proposal: one item whose rows come from `rule_rows`,
+ * then, when the edit resets the rule, `row("Warning", "warning", text=…)`
+ * with the reason's text from `RESET_WARNINGS`.
+ */
+function ruleEdit(fields: Row[], unchanged: string[]) {
+  return assignProposal(1, {
+    title: "Change “Payments DB lag”",
+    icon: "rule",
+    footnote: null,
+    actions: [
+      { kind: "open", label: "Open rule", ref: { type: "rule", id: ruleId } },
+    ],
+    items: [
+      {
+        index: 0,
+        kind: "rule.edit",
+        target: { type: "rule", id: ruleId, title: "Payments DB lag" },
+        fields,
+        unchanged_fields: unchanged,
+      },
+    ],
+  });
+}
+const ruleEdits: {
+  name: string;
+  fields: Row[];
+  unchanged: string[];
+  warning: string | null;
+}[] = [
+  {
+    name: "an edit that changes grouping shows the grouping warning",
+    fields: [
+      {
+        label: "Group by",
+        kind: "text",
+        old: "Application",
+        new: "Application, Host",
+      },
+      {
+        label: "Warning",
+        kind: "warning",
+        text: "This edit changes grouping: the rule starts new groups and clears what it has collected, and new incidents use the new grouping. Incidents it already created stay as they are. Reset reason: grouping changed.",
+      },
+    ],
+    unchanged: [
+      "name",
+      "description",
+      "DB lag condition",
+      "window",
+      "severity",
+      "turned on",
+    ],
+    warning:
+      "This edit changes grouping: the rule starts new groups and clears what it has collected, and new incidents use the new grouping. Incidents it already created stay as they are. Reset reason: grouping changed.",
+  },
+  {
+    name: "an edit that resets evidence shows the evidence-reset warning",
+    fields: [
+      {
+        label: "DB lag",
+        kind: "cel_diff",
+        diff: [
+          { op: "same", text: "replica_lag_seconds > " },
+          { op: "del", text: "120" },
+          { op: "ins", text: "60" },
+        ],
+      },
+      {
+        label: "Warning",
+        kind: "warning",
+        text: "This edit resets evidence: the rule clears what it has collected and starts again with alerts that arrive after the change. Incidents it already created stay as they are. Reset reason: logic changed.",
+      },
+    ],
+    unchanged: [
+      "name",
+      "description",
+      "window",
+      "grouping",
+      "severity",
+      "turned on",
+    ],
+    warning:
+      "This edit resets evidence: the rule clears what it has collected and starts again with alerts that arrive after the change. Incidents it already created stay as they are. Reset reason: logic changed.",
+  },
+  {
+    name: "a rename shows no reset warning",
+    fields: [
+      {
+        label: "Name",
+        kind: "text",
+        old: "Payments DB lag",
+        new: "Payments replica lag",
+      },
+    ],
+    unchanged: [
+      "description",
+      "DB lag condition",
+      "window",
+      "grouping",
+      "severity",
+      "turned on",
+    ],
+    warning: null,
+  },
+];
+for (const edit of ruleEdits) {
+  /**
+   * Requirements: REV-79; SC 9; assistant 3, 5; verification Keep assistant
+   * 17. A correlation-rule change card draws the server's `warning` row as
+   * the warning notice under the changed rows, not as a field, when the edit
+   * resets the rule's evidence or changes its grouping; other edits have none.
+   */
+  test(`rule change card: ${edit.name}`, async ({ page }) => {
+    const recorded = await propose(
+      page,
+      {},
+      ruleEdit(edit.fields, edit.unchanged),
+    );
+    const proposal = card(page);
+    await expect(
+      proposal.getByRole("heading", { name: "Change “Payments DB lag”" }),
+    ).toBeVisible();
+    await expect(proposal.locator(".cc-same")).toHaveText(
+      `Unchanged: ${edit.unchanged.join(", ")}`,
+    );
+    const warning = proposal.locator(".ai-warn");
+    if (edit.warning) {
+      await expect(warning).toHaveCount(1);
+      await expect(warning).toHaveText(edit.warning);
+      await expect(warning.locator("svg")).toBeVisible();
+      // The notice follows the change it warns about, and is not a field.
+      await expect(
+        proposal.locator(".cc-item :is(.dl, .dl-blk) + .ai-warn"),
+      ).toHaveCount(1);
+      await expect(
+        proposal.locator(".dl-f, dt", { hasText: /^Warning$/ }),
+      ).toHaveCount(0);
+    } else {
+      await expect(warning).toHaveCount(0);
+      await expect(proposal).not.toContainText("Reset reason");
+    }
+    if (edit.fields[0].kind === "cel_diff") {
+      const diff = proposal.locator(".dl-blk").filter({ hasText: "DB lag" });
+      await expect(diff.locator("del")).toContainText("120");
+      await expect(diff.locator("ins")).toContainText("60");
+    } else {
+      await expect(proposal.locator(".dl").first()).toHaveText(
+        new RegExp(
+          `${edit.fields[0].label}\\s*was ${edit.fields[0].old}\\s*${edit.fields[0].new}`,
+        ),
+      );
+    }
+    await expect(
+      proposal.getByRole("button", { name: "Approve 1 change" }),
+    ).toBeVisible();
+    expect(recorded.commands).toHaveLength(0);
+  });
+}
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 17. The
+ * Feed's highlighted cells stay for five minutes after the approval, then go
+ * away with the note under the table.
+ */
+test("the Feed highlight goes away five minutes after the approval", async ({
+  page,
+}) => {
+  await page.clock.install();
+  let recorded!: Recorded;
+  recorded = await propose(page, {
+    command: (operation) => {
+      if (operation !== "approve") return undefined;
+      assignInFeed(recorded, 4);
+      return { json: decided(assignProposal(), "applied") };
+    },
+  });
+  await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  const cells = page.locator(".cell-chg");
+  const note = page.getByText(
+    "Highlighted cells were changed by the assistant just now",
+  );
+  await expect(cells).toHaveCount(8);
+  await expect(note).toBeVisible();
+
+  // The page clock also runs in real time, so the first jump leaves a
+  // minute's margin for a slow machine before the five minutes are up.
+  await page.clock.fastForward("04:00");
+  await expect(cells).toHaveCount(8);
+  await expect(note).toBeVisible();
+
+  await page.clock.fastForward("01:01");
+  await expect(cells).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+  // The values stay; only the highlight goes.
+  const first = page.locator(`[data-alert-id="${feedAlerts()[0].id}"]`);
+  await expect(first.locator('[data-field="owner"]')).toContainText(me);
+});
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 17. The next
+ * approval replaces the highlight: only the cells it changed are highlighted,
+ * and those of the earlier approval are not.
+ */
+test("the next approval replaces the Feed highlight", async ({ page }) => {
+  const alerts = feedAlerts();
+  const second = assignProposal(1, {
+    id: "00000000-0000-4000-8000-00000000p002",
+    message_id: "m4",
+    title: "Assign 1 alert to you",
+    items: [
+      {
+        index: 0,
+        kind: "alert.assign",
+        target: {
+          type: "alert",
+          id: alerts[4].id,
+          title: alerts[4].message,
+          severity: "high",
+        },
+        fields: [
+          {
+            label: "Status",
+            kind: "status",
+            old: "firing",
+            new: "acknowledged",
+          },
+          {
+            label: "Owner",
+            kind: "person",
+            old: { id: omer, name: "Omer Katz", is_you: false },
+            new: { id: principal, name: me, is_you: true },
+          },
+        ],
+      },
+    ],
+  });
+  let recorded!: Recorded;
+  recorded = await propose(page, {
+    turn: (body, index) => ({
+      stream:
+        index === 0
+          ? proposalTurn(String(body.text))
+          : sse(
+              ["turn", { user_message: userMessage("m3", String(body.text)) }],
+              [
+                "message",
+                {
+                  message: answer("m4", [
+                    paragraph("Omer's refund backlog alert is the last one."),
+                  ]),
+                },
+              ],
+              ["proposal", { proposal: second }],
+              ["done", {}],
+            ),
+    }),
+    command: (operation, id) => {
+      if (operation !== "approve") return undefined;
+      if (id === second.id) {
+        recorded.alerts = recorded.alerts.map((row) =>
+          row.id === alerts[4].id
+            ? {
+                ...row,
+                status: "acknowledged",
+                assignee_id: principal,
+                assignee_display_name: me,
+              }
+            : row,
+        );
+        return { json: decided(second, "applied") };
+      }
+      assignInFeed(recorded, 4);
+      return { json: decided(assignProposal(), "applied") };
+    },
+  });
+  await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  await expect(page.locator(".cell-chg")).toHaveCount(8);
+
+  await composer(page).fill("And Omer's refund backlog alert too");
+  await composer(page).press("Enter");
+  await expect(card(page)).toHaveCount(2);
+  await card(page)
+    .nth(1)
+    .getByRole("button", { name: "Approve 1 change" })
+    .click();
+  await expect(card(page).nth(1)).toHaveAttribute(
+    "data-proposal-state",
+    "applied",
+  );
+  const last = page.locator(`[data-alert-id="${alerts[4].id}"]`);
+  await expect(last.locator('[data-field="status"] .cell-chg')).toHaveText(
+    "Acknowledged",
+  );
+  await expect(last.locator('[data-field="owner"] .cell-chg')).toHaveText(
+    "Dana Levi (you)",
+  );
+  await expect(page.locator(".cell-chg")).toHaveCount(2);
+  for (const alert of alerts.slice(0, 4))
+    await expect(
+      page.locator(`[data-alert-id="${alert.id}"] .cell-chg`),
+    ).toHaveCount(0);
+  await expect(
+    page.getByText("Highlighted cells were changed by the assistant just now"),
+  ).toBeVisible();
 });
