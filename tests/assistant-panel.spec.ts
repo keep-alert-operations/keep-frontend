@@ -556,6 +556,121 @@ test("a busy assistant says when to try again", async ({ page }) => {
 });
 
 /**
+ * Requirements: REV-79; assistant 4, 5. A stream that breaks after the
+ * server stored the message reads as cut off, and the panel rereads the chat
+ * to show the stored reply and its change card.
+ */
+test("a stream that breaks after the turn started rereads the chat", async ({
+  page,
+}) => {
+  // The first turn's connection fails after its stored events arrived.
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    let broken = false;
+    window.fetch = async (input, options) => {
+      if (broken || typeof input !== "string" || !input.endsWith("/messages"))
+        return original(input, options);
+      broken = true;
+      const response = await original(input, options);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let sent = false;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (sent) controller.error(new TypeError("network error"));
+            else {
+              sent = true;
+              controller.enqueue(bytes);
+            }
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    };
+  });
+  const text = "Take the critical alerts nobody owns and assign them to me";
+  await setup(page, {
+    turn: (body) => ({
+      stream: sse(
+        ["turn", { user_message: userMessage("m1", String(body.text)) }],
+        ["step", { id: "s1", state: "running", label: "Read your view: Feed" }],
+      ),
+    }),
+    chat: (id) =>
+      id === chatId
+        ? {
+            id,
+            title: "Critical alerts nobody owns",
+            created_at: "2026-12-07T09:00:00Z",
+            updated_at: "2026-12-07T09:00:00Z",
+            messages: [
+              userMessage("m1", text),
+              answer("m2", [
+                paragraph("I found 4 critical alerts nobody owns."),
+              ]),
+            ],
+            proposals: [assignProposal()],
+          }
+        : undefined,
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill(text);
+  await composer(page).press("Enter");
+  await expect(panel(page).getByRole("alert")).toContainText(
+    "The reply was cut off",
+  );
+  await expect(
+    panel(page).getByText("I found 4 critical alerts nobody owns."),
+  ).toBeVisible();
+  await expect(panel(page).locator("section.cc")).toHaveAttribute(
+    "data-proposal-state",
+    "pending",
+  );
+  await expect(panel(page).getByText("Not sent")).toHaveCount(0);
+});
+
+/**
+ * Requirements: REV-79; assistant 4, 5; shared system contracts 7. A message
+ * whose request failed before the turn started may have been stored, so it
+ * isn't called not sent, and Try again sends the same command id and context
+ * so that the server replays a stored turn instead of running a second one.
+ */
+test("a message that got no answer is retried with its command id", async ({
+  page,
+}) => {
+  await setup(page, {
+    turn: (body) => ({
+      stream: sse(
+        ["turn", { user_message: userMessage("u1", String(body.text)) }],
+        ["message", { message: answer("a1", [paragraph("Back now.")]) }],
+        ["done", {}],
+      ),
+    }),
+  });
+  const sent: unknown[] = [];
+  await page.route("**/assistant/chats/*/messages", (route) => {
+    sent.push(route.request().postDataJSON());
+    return sent.length === 1 ? route.abort("failed") : route.fallback();
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill("What's firing right now?");
+  await composer(page).press("Enter");
+  await expect(panel(page).getByRole("alert")).toContainText(
+    "Keep can't be reached",
+  );
+  await expect(panel(page).locator(".ai-me")).toHaveText(
+    "What's firing right now?",
+  );
+  await expect(panel(page).getByText("Not sent")).toHaveCount(0);
+  await panel(page).getByRole("button", { name: "Try again" }).click();
+  await expect(panel(page).getByText("Back now.")).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+});
+
+/**
  * Requirements: REV-79; assistant 2. A status that can't be read leaves the
  * assistant off without disturbing the page.
  */

@@ -774,6 +774,20 @@ export function ChangeCard({
           <div className="cc-f">
             <p role="status">Applying the changes one by one…</p>
             <ErrorNotice error={error} />
+            {/* An approval that stopped part-way (a reload, a budget, a
+                sleeping machine) stays approving; approving again finishes
+                the rest and replays what was done. */}
+            {!busy && (
+              <div className="cc-a">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-p"
+                  onClick={() => onCommand("approve")}
+                >
+                  Finish applying
+                </button>
+              </div>
+            )}
           </div>
         )}
         {decided && (

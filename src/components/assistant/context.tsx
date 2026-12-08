@@ -205,7 +205,8 @@ export function useAssistantController({
   session?: Session;
   section: string;
   id?: string;
-  navigate: (url: string) => void;
+  /** Opens a page; false when the user chose to stay with unsaved work. */
+  navigate: (url: string) => boolean;
 }): AssistantController {
   const tenantId = session ? tenant?.id : undefined;
   const [status, setStatus] = useState<{
@@ -341,6 +342,13 @@ export function useAssistantController({
   const showInFeed = useCallback(
     (cel: string, includeSuppressed?: boolean) => {
       if (!tenantId) return;
+      // A temporary view: the address stays the plain Feed, with no CEL in it.
+      // Staying on a page with unsaved work leaves no request for later.
+      if (
+        (where.current.section !== "alerts" || where.current.id) &&
+        !navigateRef.current(`/tenants/${tenantId}/alerts`)
+      )
+        return;
       nonce.current += 1;
       setFeedRequest({
         nonce: nonce.current,
@@ -348,9 +356,6 @@ export function useAssistantController({
         cel,
         include_suppressed: includeSuppressed === true,
       });
-      // A temporary view: the address stays the plain Feed, with no CEL in it.
-      if (where.current.section !== "alerts" || where.current.id)
-        navigateRef.current(`/tenants/${tenantId}/alerts`);
     },
     [tenantId],
   );

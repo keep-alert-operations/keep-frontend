@@ -512,6 +512,108 @@ test("a retried approval keeps its command id", async ({ page }) => {
 });
 
 /**
+ * Requirements: REV-79; assistant 5; shared system contracts 7. An approval
+ * whose success answer can't be read may have run, so it is retried with the
+ * same command id.
+ */
+test("an unreadable approval answer keeps its command id", async ({ page }) => {
+  await propose(page, {
+    command: (operation) =>
+      operation === "approve"
+        ? { json: decided(assignProposal(), "applied") }
+        : undefined,
+  });
+  const ids: unknown[] = [];
+  await page.route("**/assistant/proposals/*/approve", (route) => {
+    ids.push((route.request().postDataJSON() as Row).command_id);
+    return ids.length === 1
+      ? route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<html>Gateway</html>",
+        })
+      : route.fallback();
+  });
+  const approve = card(page).getByRole("button", { name: "Approve 4 changes" });
+  await approve.click();
+  await expect(card(page)).toContainText("unreadable response");
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "pending");
+  await approve.click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+});
+
+/**
+ * Requirements: REV-79; assistant 6; verification Keep assistant 7. An
+ * approval that stopped part-way stays `approving`; reopened later, its card
+ * offers to finish, which approves again and applies the rest.
+ */
+test("an interrupted approval can be finished from the card", async ({
+  page,
+}) => {
+  const applied = decided(assignProposal(), "applied");
+  const approving = {
+    ...applied,
+    state: "approving",
+    decided_at: null,
+    can_undo: false,
+    items: (applied.items as Row[]).map((item, index) =>
+      index < 2 ? item : { ...item, result: undefined },
+    ),
+  };
+  const recorded = await setup(page, {
+    chats: () => [
+      {
+        id: chatId,
+        title: "Critical alerts nobody owns",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        applied_items: 2,
+        pending_proposals: 0,
+      },
+    ],
+    chat: (id) =>
+      id === chatId
+        ? {
+            id,
+            title: "Critical alerts nobody owns",
+            created_at: "2026-12-07T09:00:00Z",
+            updated_at: "2026-12-07T09:00:00Z",
+            messages: [
+              userMessage("m1", ask),
+              answer("m2", [
+                paragraph("I found 4 critical alerts nobody owns."),
+              ]),
+            ],
+            proposals: [approving],
+          }
+        : undefined,
+    command: (operation) =>
+      operation === "approve" ? { json: applied } : undefined,
+  });
+  await page.goto(feed);
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await panel(page)
+    .getByRole("button", { name: "Your chats from the last 30 days" })
+    .click();
+  await panel(page)
+    .getByRole("list", { name: "Your chats" })
+    .getByRole("button", { name: /Critical alerts nobody owns/ })
+    .click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "approving");
+  await expect(card(page).getByRole("img", { name: "Applied" })).toHaveCount(2);
+  await card(page).getByRole("button", { name: "Finish applying" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  await expect(panel(page).getByText("Done · 4 of 4 applied")).toBeVisible();
+  expect(recorded.commands).toHaveLength(1);
+  expect(recorded.commands[0]).toMatchObject({
+    operation: "approve",
+    id: assignProposal().id,
+  });
+});
+
+/**
  * Requirements: REV-79; assistant 4. A proposal too large for its event
  * arrives as a reference, and the panel reads the chat to show it.
  */
@@ -608,6 +710,61 @@ test("Show in Feed applies the CEL without changing the URL", async ({
   ).toBeVisible();
   await expect(panel(page).getByText("Sees your screen:")).toContainText(
     "Feed (5 alerts)",
+  );
+});
+
+/**
+ * Requirements: REV-79; assistant 2, 5. Show in Feed from a page with unsaved
+ * work asks first; staying leaves no Feed view waiting, so the Feed opens
+ * later as it was.
+ */
+test("a cancelled Show in Feed leaves the Feed as it was", async ({ page }) => {
+  const cel = 'severity == "critical" && assignee_id == null';
+  const recorded = await setup(page, {
+    turn: (body) => ({
+      stream: sse(
+        ["turn", { user_message: userMessage("m1", String(body.text)) }],
+        [
+          "message",
+          {
+            message: answer("m2", [
+              paragraph("4 critical alerts have no owner."),
+              {
+                kind: "actions",
+                items: [{ kind: "show_in_feed", label: "Show in Feed", cel }],
+              },
+            ]),
+          },
+        ],
+        ["done", {}],
+      ),
+    }),
+  });
+  const first = feedAlerts()[0];
+  await page.goto(`/tenants/${tenant}/alerts/${first.id}`);
+  const note = page.getByRole("textbox", { name: "Add a note" });
+  await note.fill("Draft note");
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await composer(page).fill("Which critical alerts have no owner?");
+  await composer(page).press("Enter");
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await panel(page).getByRole("button", { name: "Show in Feed" }).click();
+  await expect(note).toHaveValue("Draft note");
+  await expect(page).toHaveURL(new RegExp(`/alerts/${first.id}$`));
+
+  await note.fill("");
+  await page
+    .getByRole("navigation", { name: "Tenant navigation" })
+    .getByRole("link", { name: "Feed" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/tenants/${tenant}/alerts$`));
+  await expect(page.getByText(feedAlerts()[1].message as string)).toBeVisible();
+  // The Feed's own default filter, not the answer's CEL.
+  await expect(page.locator(".alerts-filter textarea").first()).toHaveValue(
+    "true",
+  );
+  expect(recorded.alertQueries.some((query) => query.get("cel") === cel)).toBe(
+    false,
   );
 });
 

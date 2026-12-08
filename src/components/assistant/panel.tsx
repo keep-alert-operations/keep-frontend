@@ -20,6 +20,7 @@ import {
   type Message,
   type Proposal,
   type ProposalEdit,
+  type ScreenContext,
   type Step,
 } from "@/lib/assistant";
 import { Icon } from "../icons";
@@ -42,6 +43,11 @@ interface Turn {
   stored: boolean;
   answered: boolean;
 }
+/** A message's command identity and context, sent again exactly. */
+interface Resend {
+  command_id: string;
+  context: ScreenContext;
+}
 interface Notice {
   key: string;
   code: string;
@@ -50,9 +56,13 @@ interface Notice {
   retryAfter?: number;
   /** The message this notice follows; "" puts it before every message. */
   after: string;
-  /** A message the server never stored, shown as not sent. */
+  /** A message the stream never confirmed; shown as not sent unless it has
+   * a `resend`. */
   userText?: string;
   retryText?: string;
+  /** The server may have stored the message: Try again resends it as it was,
+   * so a stored turn replays instead of running twice. */
+  resend?: Resend;
   steps?: Step[];
   retried?: boolean;
 }
@@ -72,6 +82,11 @@ const upsertStep = (steps: Step[], step: Step) => {
   next[index] = step;
   return next;
 };
+/** A failure after which the server may still have run the command. */
+const outcomeUnknown = (failure: unknown) =>
+  !(failure instanceof ApiError) ||
+  failure.status >= 500 ||
+  failure.code === "invalid_response";
 
 /** What a failed turn tells the user, and whether Try again makes sense. */
 function noticeCopy(notice: Notice): {
@@ -133,7 +148,7 @@ function noticeCopy(notice: Notice): {
     case "offline":
       return {
         title: "You're offline",
-        body: "Nothing was sent. Check your connection, then try again.",
+        body: "Check your connection, then try again.",
         tone: "err",
         retry: true,
       };
@@ -456,7 +471,7 @@ export function AssistantPanel({
     }
   }
 
-  async function send(raw: string, retryOf?: string) {
+  async function send(raw: string, retryOf?: string, resend?: Resend) {
     const text = raw.trim();
     if (!text || text.length > MAX_MESSAGE || turnRef.current) return;
     if (retryOf)
@@ -488,6 +503,12 @@ export function AssistantPanel({
       done = false;
     let steps: Step[] = [];
     let failed: Omit<Notice, "key" | "after"> | undefined;
+    // Only a refusal before the stream proves the message wasn't stored.
+    let definite = false;
+    const sent: Resend = resend ?? {
+      command_id: crypto.randomUUID(),
+      context: controller.screen.context,
+    };
     let chat = chatRef.current;
     try {
       if (!chat) {
@@ -507,11 +528,7 @@ export function AssistantPanel({
       done = await sendMessage(
         tenantId,
         chat,
-        {
-          command_id: crypto.randomUUID(),
-          text,
-          context: controller.screen.context,
-        },
+        { command_id: sent.command_id, text, context: sent.context },
         csrf,
         abort.signal,
         {
@@ -559,7 +576,8 @@ export function AssistantPanel({
       if (abort.signal.aborted) {
         if (!stopped.current || !alive.current) return;
         failed = { code: "stopped" };
-      } else if (failure instanceof ApiError)
+      } else if (failure instanceof ApiError) {
+        definite = !outcomeUnknown(failure);
         failed = {
           code:
             failure.status === 404 &&
@@ -572,6 +590,10 @@ export function AssistantPanel({
             failure instanceof AssistantError ? failure.retryAfter : undefined,
           retryText: text,
         };
+      } else if (stored)
+        // The connection broke after the server stored the message: the
+        // turn is the server's, so show what it kept, as for a cut-off.
+        failed = { code: "cut_off", retryText: text };
       else
         failed = {
           code:
@@ -598,6 +620,8 @@ export function AssistantPanel({
         key,
         after: lastId,
         userText: stored ? undefined : text,
+        // A resent message stays resent: its first try may still be stored.
+        resend: stored || (definite && !resend) ? undefined : sent,
         steps: answered ? undefined : steps,
       };
       setNotices((list) => [...list, notice]);
@@ -640,8 +664,7 @@ export function AssistantPanel({
         if (operation === "approve") controller.approved(data);
       }
     } catch (failure) {
-      const uncertain = !(failure instanceof ApiError) || failure.status >= 500;
-      if (!uncertain) actionIds.current.delete(idKey);
+      if (!outcomeUnknown(failure)) actionIds.current.delete(idKey);
       if (!alive.current) return;
       setCardErrors((value) => ({ ...value, [proposal.id]: failure }));
       if (
@@ -708,12 +731,15 @@ export function AssistantPanel({
     const copy = noticeCopy(notice);
     return (
       <div key={notice.key} className="ai-turn">
-        {notice.userText && (
-          <div className="ai-me ai-me-unsent">
-            {notice.userText}
-            <span className="ai-unsent">Not sent</span>
-          </div>
-        )}
+        {notice.userText &&
+          (notice.resend ? (
+            <div className="ai-me">{notice.userText}</div>
+          ) : (
+            <div className="ai-me ai-me-unsent">
+              {notice.userText}
+              <span className="ai-unsent">Not sent</span>
+            </div>
+          ))}
         {notice.steps && <Steps steps={notice.steps} />}
         {notice.code === "stopped" ? (
           <p className="ai-note">Stopped. Finished steps are kept.</p>
@@ -735,7 +761,9 @@ export function AssistantPanel({
               type="button"
               className="btn btn-sm"
               disabled={Boolean(turn)}
-              onClick={() => void send(notice.retryText!, notice.key)}
+              onClick={() =>
+                void send(notice.retryText!, notice.key, notice.resend)
+              }
             >
               Try again
             </button>

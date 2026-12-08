@@ -90,8 +90,8 @@ export interface Scope {
   onDenied: () => void;
   /** Opens a page, first confirming when the current page reports unsaved work.
    * `refresh` rereads the signed-in user's tenant access before opening it, for
-   * a tenant created after the session was read. */
-  navigate: (url: string, options?: { refresh?: boolean }) => void;
+   * a tenant created after the session was read. False when the user stays. */
+  navigate: (url: string, options?: { refresh?: boolean }) => boolean;
   /** Reports unsaved work; a string replaces the default leave question. */
   setDirty: (dirty: boolean | string) => void;
 }
@@ -204,11 +204,11 @@ export function Workspace() {
   }, [tenant, requestedTenant, router]);
   const navigate = (url: string, options?: { refresh?: boolean }) => {
     const pending = dirtyNow.current;
-    if (pending && !window.confirm(leaveQuestion(pending))) return;
+    if (pending && !window.confirm(leaveQuestion(pending))) return false;
     setDirty(false);
     if (!options?.refresh) {
       router.push(url);
-      return;
+      return true;
     }
     // Open the page only with a session that lists the new tenant. A check that
     // another session read cut short is retried once; a failure stays here.
@@ -219,6 +219,7 @@ export function Workspace() {
         if (outcome !== "superseded") return;
       }
     })();
+    return true;
   };
   useEffect(() => {
     if (!dirty) return;
