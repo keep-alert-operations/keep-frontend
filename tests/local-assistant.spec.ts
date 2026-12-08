@@ -28,7 +28,10 @@ type Proposal = {
   id: string;
   state: string;
   title: string;
-  items: { target: { id: string }; fields: { label: string; kind: string }[] }[];
+  items: {
+    target: { id: string };
+    fields: { label: string; kind: string }[];
+  }[];
 };
 
 test.skip(
@@ -55,8 +58,9 @@ async function signIn(page: Page) {
   const data = (await session.json()).data;
   return {
     me: String(data.principal?.id ?? data.id ?? ""),
-    tenant: data.tenants.find((item: { kind: string }) => item.kind === "global")
-      .id as string,
+    tenant: data.tenants.find(
+      (item: { kind: string }) => item.kind === "global",
+    ).id as string,
   };
 }
 
@@ -74,7 +78,9 @@ test("assign four firing alerts to me through the assistant and approve", async 
 }) => {
   const { tenant } = await signIn(page);
   await page.goto(`/tenants/${tenant}/alerts`);
-  const status = await page.request.get(`/api/tenants/${tenant}/assistant/status`);
+  const status = await page.request.get(
+    `/api/tenants/${tenant}/assistant/status`,
+  );
   expect((await status.json()).data).toMatchObject({
     enabled: true,
     can_change: true,
@@ -82,7 +88,9 @@ test("assign four firing alerts to me through the assistant and approve", async 
 
   await page.getByRole("button", { name: "Assistant", exact: true }).click();
   const panel = page.locator("#assistant");
-  const composer = panel.getByRole("textbox", { name: "Message the assistant" });
+  const composer = panel.getByRole("textbox", {
+    name: "Message the assistant",
+  });
   await expect(composer).toBeFocused();
   await composer.fill("Assign 4 firing alerts to me");
   await composer.press("Enter");
@@ -103,10 +111,15 @@ test("assign four firing alerts to me through the assistant and approve", async 
   expect(proposal.items).toHaveLength(4);
   const ids = proposal.items.map((item) => item.target.id);
   for (const item of proposal.items)
-    expect(item.fields.map((field) => field.label)).toEqual(["Status", "Owner"]);
+    expect(item.fields.map((field) => field.label)).toEqual([
+      "Status",
+      "Owner",
+    ]);
   for (const id of ids) {
     const alert = (
-      await (await page.request.get(`/api/tenants/${tenant}/alerts/${id}`)).json()
+      await (
+        await page.request.get(`/api/tenants/${tenant}/alerts/${id}`)
+      ).json()
     ).data;
     expect(alert.assignee_id ?? null).toBeNull();
   }
@@ -145,7 +158,9 @@ test("assign four firing alerts to me through the assistant and approve", async 
     await (
       await page.request.get(`/api/tenants/${tenant}/alerts/${ids[0]}/history`)
     ).json()
-  ).data as { evidence?: { context?: { via?: string; proposal_id?: string } } }[];
+  ).data as {
+    evidence?: { context?: { via?: string; proposal_id?: string } };
+  }[];
   expect(
     history.some(
       (entry) =>

@@ -8,6 +8,7 @@ export default defineConfig({
   expect: { timeout: 15000 },
   use: {
     ...identity.use,
-    baseURL: process.env.KEEP_LOCAL_ASSISTANT_ORIGIN ?? "https://localhost:3443",
+    baseURL:
+      process.env.KEEP_LOCAL_ASSISTANT_ORIGIN ?? "https://localhost:3443",
   },
 });
