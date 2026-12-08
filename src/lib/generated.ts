@@ -2024,6 +2024,143 @@ export interface paths {
     patch: operations["change_view_api_tenants__tenant_id__view_subscriptions__view_id__patch"];
     trace?: never;
   };
+  "/api/tenants/{tenant_id}/assistant/status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Status */
+    get: operations["status_api_tenants__tenant_id__assistant_status_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tenants/{tenant_id}/assistant/chats": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Chats */
+    get: operations["list_chats_api_tenants__tenant_id__assistant_chats_get"];
+    put?: never;
+    /** Create Chat */
+    post: operations["create_chat_api_tenants__tenant_id__assistant_chats_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tenants/{tenant_id}/assistant/chats/{chat_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read Chat */
+    get: operations["read_chat_api_tenants__tenant_id__assistant_chats__chat_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tenants/{tenant_id}/assistant/chats/{chat_id}/messages": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Post Message */
+    post: operations["post_message_api_tenants__tenant_id__assistant_chats__chat_id__messages_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tenants/{tenant_id}/assistant/proposals/{proposal_id}/approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Approve */
+    post: operations["approve_api_tenants__tenant_id__assistant_proposals__proposal_id__approve_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tenants/{tenant_id}/assistant/proposals/{proposal_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel */
+    post: operations["cancel_api_tenants__tenant_id__assistant_proposals__proposal_id__cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tenants/{tenant_id}/assistant/proposals/{proposal_id}/prepare-again": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Prepare Again */
+    post: operations["prepare_again_api_tenants__tenant_id__assistant_proposals__proposal_id__prepare_again_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/tenants/{tenant_id}/assistant/proposals/{proposal_id}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Undo */
+    post: operations["undo_api_tenants__tenant_id__assistant_proposals__proposal_id__undo_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/ingest/v1/alerts": {
     parameters: {
       query?: never;
@@ -2335,6 +2472,13 @@ export interface components {
     } & {
       [key: string]: unknown;
     };
+    /** ApproveBody */
+    ApproveBody: {
+      /** Command Id */
+      command_id: string;
+      /** Edits */
+      edits?: components["schemas"]["Edit"][] | null;
+    };
     /** BulkCommand */
     BulkCommand: {
       /** Command Id */
@@ -2373,6 +2517,11 @@ export interface components {
       command_id: string;
       /** Expected Revision */
       expected_revision: string;
+    };
+    /** CommandBody */
+    CommandBody: {
+      /** Command Id */
+      command_id: string;
     };
     /** ConditionDefinition */
     ConditionDefinition: {
@@ -2482,6 +2631,33 @@ export interface components {
       duration_seconds?: number | null;
       /** Reason */
       reason?: string | null;
+    };
+    /** Edit */
+    Edit: {
+      /** Index */
+      index: number;
+      /** Text */
+      text?: string | null;
+      /** Severity */
+      severity?: string | null;
+    };
+    /** Feed */
+    Feed: {
+      /**
+       * Cel
+       * @default true
+       */
+      cel: string;
+      /**
+       * Q
+       * @default
+       */
+      q: string;
+      /**
+       * Include Suppressed
+       * @default false
+       */
+      include_suppressed: boolean;
     };
     /** Function */
     Function: {
@@ -2943,6 +3119,14 @@ export interface components {
       list_members: number;
       /** Compile Timeout Ms */
       compile_timeout_ms: number;
+    };
+    /** MessageBody */
+    MessageBody: {
+      /** Command Id */
+      command_id: string;
+      /** Text */
+      text: string;
+      context: components["schemas"]["ScreenContext"];
     };
     /** MetadataEdit */
     MetadataEdit: {
@@ -3556,6 +3740,36 @@ export interface components {
       end_occurrence?: ("first" | "second") | null;
       /** Cel */
       cel?: string | null;
+    };
+    /** ScreenContext */
+    ScreenContext: {
+      /**
+       * Section
+       * @enum {string}
+       */
+      section:
+        | "alerts"
+        | "incidents"
+        | "presets"
+        | "dashboards"
+        | "rules"
+        | "maintenance"
+        | "reports"
+        | "admin"
+        | "other";
+      /** Alert Id */
+      alert_id?: string | null;
+      /** Incident Id */
+      incident_id?: string | null;
+      /** Preset Id */
+      preset_id?: string | null;
+      /** Dashboard Id */
+      dashboard_id?: string | null;
+      /** Rule Id */
+      rule_id?: string | null;
+      /** Window Id */
+      window_id?: string | null;
+      feed?: components["schemas"]["Feed"] | null;
     };
     /**
      * ServiceNowPanel
@@ -8776,6 +8990,315 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  status_api_tenants__tenant_id__assistant_status_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_chats_api_tenants__tenant_id__assistant_chats_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_chat_api_tenants__tenant_id__assistant_chats_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommandBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  read_chat_api_tenants__tenant_id__assistant_chats__chat_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+        chat_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_message_api_tenants__tenant_id__assistant_chats__chat_id__messages_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+        chat_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MessageBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  approve_api_tenants__tenant_id__assistant_proposals__proposal_id__approve_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ApproveBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_api_tenants__tenant_id__assistant_proposals__proposal_id__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommandBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  prepare_again_api_tenants__tenant_id__assistant_proposals__proposal_id__prepare_again_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommandBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  undo_api_tenants__tenant_id__assistant_proposals__proposal_id__undo_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+        proposal_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommandBody"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

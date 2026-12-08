@@ -30,6 +30,6 @@
     "openapi-typescript": "7.13.0",
     "prettier": "3.9.8",
     "typescript": "5.9.3",
-    "@keep/contracts": "git+https://github.com/keep-alert-operations/keep-contracts.git#4ef524ab578283cbdb4abf6acfa74280ebd8701d"
+    "@keep/contracts": "git+https://github.com/keep-alert-operations/keep-contracts.git#144b9f245df22ca0d748c865238015c419eea852"
   }
 }
