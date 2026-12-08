@@ -164,6 +164,7 @@ export const rumApi = guarded(
     const verb = method.toUpperCase();
     if (path.startsWith(ENDPOINT) || !METHODS.includes(verb)) return;
     const route = routeOf(path);
+    const assistant = /^\/api\/tenants\/[^/]+\/assistant\//.test(path);
     const key = `${verb} ${route} ${outcome}`;
     let entry = calls.get(key);
     if (!entry) {
@@ -185,7 +186,8 @@ export const rumApi = guarded(
         route,
         method: verb,
         outcome,
-        view: viewOf(location.pathname),
+        // Assistant calls belong to the assistant panel, whatever page is open.
+        view: assistant ? "assistant" : viewOf(location.pathname),
         ...(status !== undefined ? { status } : {}),
         ...(requestId && UUID.test(requestId)
           ? { request_id: requestId.toLowerCase() }
@@ -236,6 +238,11 @@ export const rumPageView = guarded((url: string) => {
     kind: "page_view",
     view: viewOf(new URL(url, location.origin).pathname),
   });
+});
+
+/** The assistant panel opened (REV-79; assistant 12): its own UI section. */
+export const rumAssistant = guarded(() => {
+  push({ kind: "page_view", view: "assistant" });
 });
 
 /** An error nothing handled: its class and same-origin frames, never its text. */

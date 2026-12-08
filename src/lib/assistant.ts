@@ -1,0 +1,415 @@
+/**
+ * Keep assistant client (REV-79; assistant 4–5). Hand-written types for the
+ * HTTP contract and the turn stream until the generated client carries them.
+ * Model text is data: it is shown as plain text and never evaluated.
+ */
+import { ApiError, Envelope, request, tenantPath } from "./api";
+import { LiveEventParser } from "./live-stream";
+import { apiOutcome, rumApi } from "./rum";
+
+export type RefType =
+  "alert" | "incident" | "preset" | "dashboard" | "rule" | "maintenance";
+export interface Ref {
+  type: RefType;
+  id: string;
+}
+export interface Segment {
+  text: string;
+  ref?: Ref;
+}
+export type AnswerAction =
+  | {
+      kind: "show_in_feed";
+      label: string;
+      cel: string;
+      include_suppressed?: boolean;
+    }
+  | { kind: "open"; label: string; ref: Ref }
+  | { kind: "reply"; label: string; text: string };
+export type Block =
+  | { kind: "paragraph"; segments: Segment[] }
+  | { kind: "list"; items: Segment[][] }
+  | {
+      kind: "results";
+      type: "alert" | "incident";
+      items: {
+        id: string;
+        title: string;
+        severity?: string;
+        status?: string;
+        at?: string;
+      }[];
+    }
+  | {
+      kind: "figures";
+      items: {
+        label: string;
+        value: string | number;
+        delta?: string;
+        tone?: "up" | "down" | "same";
+      }[];
+      period?: string;
+    }
+  | {
+      kind: "cel";
+      cel: string;
+      context?: "feed" | "rule" | "correlation";
+      valid: boolean;
+      matches?: number | string;
+    }
+  | { kind: "timeline"; items: { at: string; text: string }[] }
+  | { kind: "actions"; items: AnswerAction[] };
+export interface Step {
+  id: string;
+  state: "running" | "done" | "failed";
+  label: string;
+  detail?: string;
+  detail_kind?: "cel" | "text";
+}
+export interface Message {
+  id: string;
+  role: "user" | "assistant";
+  created_at: string;
+  text?: string;
+  context_label?: string;
+  steps?: Step[];
+  blocks?: Block[];
+}
+export interface Person {
+  id: string;
+  name: string;
+  is_you?: boolean;
+}
+export interface DiffPart {
+  op: "same" | "del" | "ins";
+  text: string;
+}
+export interface LayoutPanel {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+  state: "new" | "changed" | "same";
+}
+export type FieldKind =
+  | "status"
+  | "incident_status"
+  | "severity"
+  | "person"
+  | "incident"
+  | "text"
+  | "text_diff"
+  | "cel_diff"
+  | "note"
+  | "chips"
+  | "layout"
+  | "warning"
+  | "test";
+export interface FieldRow {
+  label: string;
+  kind: FieldKind | string;
+  old?: unknown;
+  new?: unknown;
+  unchanged?: boolean;
+  text?: string;
+  diff?: DiffPart[];
+}
+export interface Item {
+  index: number;
+  kind: string;
+  target: { type: RefType; id?: string; title: string; severity?: string };
+  fields: FieldRow[];
+  unchanged_fields?: string[];
+  editable?: "text" | "severity";
+  result?: {
+    outcome: "applied" | "not_applied";
+    code?: string;
+    reason?: string;
+    now?: FieldRow[];
+  };
+}
+export type ProposalState =
+  | "pending"
+  | "approving"
+  | "applied"
+  | "partial"
+  | "not_applied"
+  | "cancelled"
+  | "expired";
+export interface Proposal {
+  id: string;
+  chat_id: string;
+  message_id: string;
+  state: ProposalState;
+  title: string;
+  icon: string;
+  created_at: string;
+  expires_at: string;
+  decided_at?: string | null;
+  summary?: { label: string; fields: FieldRow[]; note?: string } | null;
+  items: Item[];
+  footnote?: string | null;
+  actions?: AnswerAction[] | null;
+  undo_of?: string | null;
+  can_undo: boolean;
+}
+export interface ChatSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  applied_items?: number;
+  pending_proposals?: number;
+}
+export interface Chat extends ChatSummary {
+  messages: Message[];
+  proposals: Proposal[];
+}
+export interface AssistantStatus {
+  enabled: boolean;
+  provider?: string | null;
+  can_change?: boolean;
+}
+export type ContextSection =
+  | "alerts"
+  | "incidents"
+  | "presets"
+  | "dashboards"
+  | "rules"
+  | "maintenance"
+  | "reports"
+  | "admin"
+  | "other";
+export interface FeedView {
+  cel: string;
+  q: string;
+  include_suppressed: boolean;
+}
+export interface ScreenContext {
+  section: ContextSection;
+  alert_id?: string;
+  incident_id?: string;
+  preset_id?: string;
+  dashboard_id?: string;
+  rule_id?: string;
+  window_id?: string;
+  feed?: FeedView;
+}
+export interface ProposalEdit {
+  index: number;
+  text?: string;
+  severity?: string;
+}
+
+/** An assistant answer that refused the request, with its Retry-After. */
+export class AssistantError extends ApiError {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    requestId?: string,
+    public retryAfter?: number,
+  ) {
+    super(status, code, message, requestId);
+  }
+}
+
+export const MAX_MESSAGE = 4000;
+const base = (tenantId: string) => `${tenantPath(tenantId)}/assistant`;
+
+export async function readStatus(tenantId: string, signal?: AbortSignal) {
+  return (
+    await request<AssistantStatus>(`${base(tenantId)}/status`, { signal })
+  ).data;
+}
+export async function listChats(tenantId: string, signal?: AbortSignal) {
+  const result = await request<ChatSummary[]>(`${base(tenantId)}/chats`, {
+    signal,
+  });
+  return Array.isArray(result.data) ? result.data : [];
+}
+export async function readChat(
+  tenantId: string,
+  chatId: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await request<Chat>(
+      `${base(tenantId)}/chats/${encodeURIComponent(chatId)}`,
+      { signal },
+    )
+  ).data;
+}
+export async function createChat(
+  tenantId: string,
+  commandId: string,
+  csrf: string,
+  signal?: AbortSignal,
+) {
+  return (
+    await request<ChatSummary>(`${base(tenantId)}/chats`, {
+      method: "POST",
+      csrf,
+      signal,
+      body: { command_id: commandId },
+    })
+  ).data;
+}
+export type ProposalOperation = "approve" | "cancel" | "prepare-again" | "undo";
+export type ProposalAnswer =
+  Proposal | { message: Message; proposal: Proposal };
+export async function proposalCommand(
+  tenantId: string,
+  proposalId: string,
+  operation: ProposalOperation,
+  commandId: string,
+  csrf: string,
+  edits?: ProposalEdit[],
+  signal?: AbortSignal,
+): Promise<Envelope<ProposalAnswer>> {
+  return request<ProposalAnswer>(
+    `${base(tenantId)}/proposals/${encodeURIComponent(proposalId)}/${operation}`,
+    {
+      method: "POST",
+      csrf,
+      signal,
+      body: {
+        command_id: commandId,
+        ...(edits?.length ? { edits } : {}),
+      },
+    },
+  );
+}
+
+export interface TurnHandlers {
+  onTurn: (message: Message) => void;
+  onStep: (step: Step) => void;
+  onMessage: (message: Message) => void;
+  onProposal: (proposal: Proposal) => void;
+  /** An oversized proposal arrived as a reference: read the chat instead. */
+  onTruncated: (proposalId: string) => void;
+  onError: (code: string, message: string) => void;
+}
+
+/**
+ * Sends one message and reads its turn as a server-sent event stream (POST, so
+ * EventSource can't be used). Errors before the stream starts are JSON and
+ * throw an AssistantError; the stream's own `error` event goes to the handler.
+ * Resolves with whether `done` arrived.
+ */
+export async function sendMessage(
+  tenantId: string,
+  chatId: string,
+  body: { command_id: string; text: string; context: ScreenContext },
+  csrf: string,
+  signal: AbortSignal,
+  handlers: TurnHandlers,
+): Promise<boolean> {
+  const path = `${base(tenantId)}/chats/${encodeURIComponent(chatId)}/messages`;
+  const since = performance.now();
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      signal,
+      headers: {
+        Accept: "text/event-stream, application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (failure) {
+    if (!signal.aborted) rumApi(path, "POST", since, "network");
+    throw failure;
+  }
+  const type = response.headers
+    .get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (!response.ok || type !== "text/event-stream" || !response.body) {
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = undefined;
+    }
+    const detail = (
+      payload as {
+        error?: { code?: string; message?: string; request_id?: string };
+      } | null
+    )?.error;
+    const status = response.ok ? 502 : response.status;
+    rumApi(
+      path,
+      "POST",
+      since,
+      response.ok ? "unreadable" : apiOutcome(status),
+      status,
+      detail?.request_id,
+    );
+    const retry = Number(response.headers.get("retry-after"));
+    throw new AssistantError(
+      status,
+      detail?.code ?? (response.ok ? "invalid_response" : "request_failed"),
+      detail?.message ??
+        (response.ok
+          ? "The service response does not match its API contract."
+          : "The request could not be completed."),
+      detail?.request_id,
+      Number.isFinite(retry) && retry > 0 ? retry : undefined,
+    );
+  }
+  rumApi(path, "POST", since, "ok", response.status);
+  let done = false;
+  const parser = new LiveEventParser(
+    (event) => {
+      if (signal.aborted || done) return;
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!data || typeof data !== "object") return;
+      if (event.type === "turn" && data.user_message)
+        handlers.onTurn(data.user_message as Message);
+      else if (event.type === "step") handlers.onStep(data as unknown as Step);
+      else if (event.type === "message" && data.message)
+        handlers.onMessage(data.message as Message);
+      else if (event.type === "proposal") {
+        if (data.truncated && typeof data.proposal_id === "string")
+          handlers.onTruncated(data.proposal_id);
+        else if (data.proposal) handlers.onProposal(data.proposal as Proposal);
+      } else if (event.type === "error")
+        handlers.onError(
+          typeof data.code === "string" ? data.code : "assistant_failed",
+          typeof data.message === "string" ? data.message : "",
+        );
+      else if (event.type === "done") done = true;
+    },
+    // ": ping" keeps the connection open; nothing to do with it.
+    () => {},
+  );
+  const reader = response.body.getReader();
+  try {
+    while (!done) {
+      const result = await reader.read();
+      if (result.done) break;
+      parser.push(result.value);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* Aborted network reader. */
+    }
+    reader.releaseLock();
+  }
+  return done;
+}

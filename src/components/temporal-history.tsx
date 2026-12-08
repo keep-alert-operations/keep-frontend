@@ -4,6 +4,7 @@ import { ApiError, display, message, tenantPath, timestamp } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
 import type { Scope } from "./workspace";
 import { Page, Severity } from "./page";
+import { ViaAssistant, viaAssistant } from "./assistant/via";
 
 /* ------------------------------------------------------------------------
  * Small shared pieces for the correlation-rule and maintenance screens.
@@ -237,6 +238,8 @@ function activityOf(row: Revision | undefined) {
       activity?.actor_display_name ??
       row?.actor_label ??
       row?.actor_display_name,
+    // "assistant" when an approved assistant change wrote it (REV-79).
+    via: viaAssistant(activity?.via ?? row?.via),
     changed: Array.isArray(activity?.changed_fields)
       ? (activity.changed_fields as unknown[]).map(String)
       : Array.isArray(row?.changed_fields)
@@ -563,6 +566,12 @@ export function TemporalHistory({
                           ? titleCase(activity.action)
                           : "Recorded"}
                         {activity.actor ? ` by ${display(activity.actor)}` : ""}
+                        {activity.via && (
+                          <>
+                            {" "}
+                            <ViaAssistant />
+                          </>
+                        )}
                         {" · "}
                         <span className="mono">
                           {timestamp(row.recorded_at)}
@@ -624,6 +633,12 @@ export function TemporalHistory({
                       {selectedActivity.actor
                         ? ` by ${display(selectedActivity.actor)}`
                         : ""}
+                      {selectedActivity.via && (
+                        <>
+                          {" "}
+                          <ViaAssistant />
+                        </>
+                      )}
                       {" · "}
                       <span className="mono">
                         {timestamp((record ?? selectedRow)?.recorded_at)}

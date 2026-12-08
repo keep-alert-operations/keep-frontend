@@ -51,9 +51,16 @@ import {
   BulkBar,
   QuickViews,
   composeCel,
+  quickViewsFor,
   useQuickViewCounts,
   type QuickViewKey,
 } from "./alert-table";
+import {
+  useAssistantReports,
+  useAssistantView,
+  type ChangedField,
+} from "./assistant/context";
+import { ViaAssistant, viaAssistant } from "./assistant/via";
 import {
   AlertGroups,
   GROUP_PAGE,
@@ -122,14 +129,21 @@ function readAlertList(tenantId: string, id: string) {
 /* S02 · Feed (ad-hoc alert queries)                                         */
 
 export function AlertFeed(scope: Scope) {
+  const assistant = useAssistantView();
+  const { reportFeed, consumeFeedRequest } = useAssistantReports();
+  // "Show in Feed" from the assistant (REV-79) opens the Feed with that CEL as
+  // a temporary view: nothing is saved and the address stays the plain Feed.
+  const showRequest = assistant.feedRequest;
   const [quickView, setQuickView] = useState<QuickViewKey>("all");
-  const [cel, setCel] = useState("true"),
+  const [cel, setCel] = useState(showRequest?.cel ?? "true"),
     [q, setQ] = useState(""),
-    [suppressed, setSuppressed] = useState(false);
+    [suppressed, setSuppressed] = useState(
+      showRequest?.include_suppressed ?? false,
+    );
   const [applied, setApplied] = useState({
-      cel: "true",
+      cel: showRequest?.cel ?? "true",
       q: "",
-      include_suppressed: false,
+      include_suppressed: showRequest?.include_suppressed ?? false,
     }),
     [cursor, setCursor] = useState<string | null>(null),
     [pageIndex, setPageIndex] = useState(0),
@@ -183,6 +197,25 @@ export function AlertFeed(scope: Scope) {
       });
     },
   });
+  const [seenRequest, setSeenRequest] = useState(showRequest?.nonce);
+  if (showRequest && showRequest.nonce !== seenRequest) {
+    setSeenRequest(showRequest.nonce);
+    setCel(showRequest.cel);
+    setQ("");
+    setSuppressed(showRequest.include_suppressed);
+    setApplied({
+      cel: showRequest.cel,
+      q: "",
+      include_suppressed: showRequest.include_suppressed,
+    });
+    setQuickView("all");
+    setCursor(null);
+    setPageIndex(0);
+    setSelection(new Map());
+  }
+  useEffect(() => {
+    if (showRequest) consumeFeedRequest(showRequest.nonce);
+  }, [showRequest, consumeFeedRequest]);
   const tooMany = groupBy !== null && tooManyGroups(grouped.first.error);
   const showGroups = groupBy !== null && !tooMany;
   const feed = useSearchResource(
@@ -241,6 +274,55 @@ export function AlertFeed(scope: Scope) {
   const first = pageIndex * limit + 1;
   const total = feed.data?.meta?.total;
   const stale = Boolean(cursor) && scope.version !== snapshotVersion;
+  // The assistant sees the applied view, quick view included (REV-79).
+  const viewCel = composeCel(
+    applied.cel,
+    quickView,
+    scope.session.principal.id,
+  );
+  const viewLabel = quickViewsFor(scope.tenant.kind).find(
+    (view) => view.key === quickView && view.key !== "all",
+  )?.label;
+  const viewTotal = showGroups ? grouped.meta?.total : total;
+  useEffect(() => {
+    reportFeed({
+      view: {
+        cel: viewCel,
+        q: applied.q,
+        include_suppressed: applied.include_suppressed,
+      },
+      label: viewLabel ? `Feed · ${viewLabel}` : "Feed",
+      total:
+        typeof viewTotal === "number" || typeof viewTotal === "string"
+          ? String(viewTotal)
+          : undefined,
+    });
+  }, [
+    reportFeed,
+    viewCel,
+    applied.q,
+    applied.include_suppressed,
+    viewLabel,
+    viewTotal,
+  ]);
+  useEffect(() => () => reportFeed(undefined), [reportFeed]);
+  // An approval reads the Feed again so the changed cells show their values.
+  const approvals = useRef(assistant.approvals);
+  useEffect(() => {
+    if (approvals.current === assistant.approvals) return;
+    approvals.current = assistant.approvals;
+    refresh();
+  }, [assistant.approvals]);
+  const highlights = assistant.highlights;
+  const changed = highlights
+    ? (id: string, field: ChangedField) =>
+        highlights.cells.get(id)?.has(field) ?? false
+    : undefined;
+  const highlighted = Boolean(
+    highlights && rows.some((row) => highlights.cells.has(row.id)),
+  );
+  // The docked assistant needs the room; Incident comes back when it closes.
+  const hide = assistant.docked ? ["active_incident_id"] : undefined;
   return (
     <Page
       scope={scope}
@@ -424,6 +506,8 @@ export function AlertFeed(scope: Scope) {
               current,
             })
           }
+          hide={hide}
+          changed={changed}
         />
       )}
       {showGroups && grouped.groups.length === 0 && (
@@ -481,6 +565,8 @@ export function AlertFeed(scope: Scope) {
                 setQuickSort((current) => nextQuickSort(current, field));
                 reset();
               }}
+              hide={hide}
+              changed={changed}
             />
           ) : (
             <div className="alerts-empty">
@@ -503,6 +589,12 @@ export function AlertFeed(scope: Scope) {
               </b>
               {rows.length > 0 && ` · rows ${first}–${first + rows.length - 1}`}{" "}
               · page {pageIndex + 1}
+              {highlighted && (
+                <span className="cell-chg-note">
+                  {" "}
+                  · Highlighted cells were changed by the assistant just now
+                </span>
+              )}
             </span>
             {feed.loading && feed.data && (
               <span role="status" className="muted">
@@ -918,6 +1010,9 @@ function ActivityItem({
 }) {
   const item = describeActivity(row, alert, scope);
   const extra = item.changes.length > 1 ? item.changes : [];
+  // The person stays the actor; the tag says how (REV-79; assistant 8).
+  const context = isRecord(row.evidence) ? row.evidence.context : undefined;
+  const via = isRecord(context) && viaAssistant(context.via);
   return (
     <TimelineItem
       dot={item.dot}
@@ -927,6 +1022,12 @@ function ActivityItem({
         <>
           <RelativeTime value={row.recorded_at ?? row.created_at} /> ·{" "}
           {item.who}
+          {via && (
+            <>
+              {" "}
+              <ViaAssistant />
+            </>
+          )}
         </>
       }
     >

@@ -27,6 +27,7 @@ import {
   type SortItem,
 } from "@/lib/preset-choices";
 import type { Scope } from "./workspace";
+import type { ChangedField } from "./assistant/context";
 import {
   DismissalValue,
   DismissDialog,
@@ -288,6 +289,13 @@ export type RowCommand = (
 ) => Promise<boolean> | void;
 export type AlertCommandKind = "set_status" | "set_assignee" | "set_dismissal";
 
+/** Saved columns whose cells the assistant can mark as changed (REV-79). */
+const CHANGED_FIELDS: Record<string, ChangedField | undefined> = {
+  display_status: "status",
+  status: "status",
+  assignee_id: "owner",
+};
+
 /** One saved-column cell, shared with alert table panels (REV-63). */
 export function AlertField({
   field,
@@ -406,6 +414,8 @@ const dots = (
  * Rows show severity and status as colored text and times relative to now;
  * the ⋯ menu holds assignment and resolution (REV-43). In grouped results
  * (REV-44) `hide` drops the grouped field's column and `label` names the group.
+ * Status and owner cells carry `data-field`; `changed` marks the ones the
+ * assistant changed with the user's approval just now (REV-79).
  */
 export function AlertTable({
   scope,
@@ -423,6 +433,7 @@ export function AlertTable({
   hide,
   label = "Alerts",
   selectAllLabel = "Select all on this page",
+  changed,
 }: {
   scope: Scope;
   rows: RecordData[];
@@ -438,9 +449,10 @@ export function AlertTable({
   columns?: string[];
   sort?: SortItem[];
   onSort?: (field: string) => void;
-  hide?: string;
+  hide?: string | string[];
   label?: string;
   selectAllLabel?: string;
+  changed?: (id: string, field: ChangedField) => boolean;
 }) {
   const latest = useRef({ rows, onSelectionChange });
   latest.current = { rows, onSelectionChange };
@@ -456,12 +468,14 @@ export function AlertTable({
   const [dismissing, setDismissing] = useState<RecordData | null>(null);
   useEffect(() => () => stopDrag.current(), []);
   const sortFields = alertVocabulary(scope.tenant.kind).sortFields;
+  const hidden = hide === undefined ? [] : Array.isArray(hide) ? hide : [hide];
   if (columns) {
     columns = currentAlertColumns(columns, scope.tenant.kind);
-    if (hide && columns.length > 1)
-      columns = columns.filter((field) => field !== hide);
+    const kept = columns.filter((field) => !hidden.includes(field));
+    if (kept.length) columns = kept;
   }
-  const shown = (field: string) => columns !== undefined || field !== hide;
+  const shown = (field: string) =>
+    columns !== undefined || !hidden.includes(field);
   const needsOpen = Boolean(columns && !columns.includes("message"));
   const showControls = needsOpen || (!narrow && scope.tenant.role !== "view");
   const grid = columns
@@ -471,7 +485,7 @@ export function AlertTable({
       : `g-full ${showControls ? "" : "g-full-no-actions"}`;
   const widths = columns?.map((field) => (field === "message" ? 280 : 146));
   const controlsWidth = needsOpen ? 196 : 48;
-  // The default grid's fixed tracks; a hidden grouped field drops its track.
+  // The default grid's fixed tracks; a hidden field drops its track.
   const tracks = [
     ["severity", 96],
     ["message", 0],
@@ -484,8 +498,9 @@ export function AlertTable({
           ["active_incident_id", 168],
         ]),
   ] as [string, number][];
-  const dropped =
-    !columns && hide ? tracks.find(([field]) => field === hide) : undefined;
+  const dropped = columns
+    ? []
+    : tracks.filter(([field]) => hidden.includes(field));
   const gridStyle = widths
     ? {
         gridTemplateColumns: `18px ${widths.map((width) => `minmax(${width}px, 1fr)`).join(" ")}${showControls ? ` ${controlsWidth}px` : ""}`,
@@ -494,17 +509,31 @@ export function AlertTable({
           widths.reduce((total, width) => total + width + 14, 0) +
           (showControls ? controlsWidth + 14 : 0),
       }
-    : dropped
+    : dropped.length
       ? {
           gridTemplateColumns: `18px ${tracks
-            .filter(([field]) => field !== hide)
+            .filter(([field]) => !hidden.includes(field))
             .map(([, width]) => (width ? `${width}px` : "minmax(0, 1fr)"))
             .join(" ")}${showControls ? " 48px" : ""}`,
           minWidth: narrow
             ? undefined
-            : (showControls ? 1052 : 1004) - dropped[1] - 14,
+            : dropped.reduce(
+                (total, [, width]) => total - width - 14,
+                showControls ? 1052 : 1004,
+              ),
         }
       : undefined;
+  const mark = (id: string, field: ChangedField, content: React.ReactNode) =>
+    changed?.(id, field) ? (
+      <span
+        className="cell-chg"
+        title="Changed by you via the assistant just now"
+      >
+        {content}
+      </span>
+    ) : (
+      content
+    );
   const selectable = Boolean(selection && onSelectionChange);
   const actions = Boolean(onRowCommand) && scope.tenant.role !== "view";
   const allSelected =
@@ -713,6 +742,7 @@ export function AlertTable({
                   role="cell"
                   className={field === "message" ? "alert-cell" : "cell"}
                   key={field}
+                  data-field={CHANGED_FIELDS[field]}
                 >
                   {field === "message" ? (
                     <>
@@ -731,6 +761,12 @@ export function AlertTable({
                         <span className="alert-sub">{subtitle}</span>
                       )}
                     </>
+                  ) : CHANGED_FIELDS[field] ? (
+                    mark(
+                      row.id,
+                      CHANGED_FIELDS[field]!,
+                      <AlertField field={field} row={row} scope={scope} />,
+                    )
                   ) : (
                     <AlertField field={field} row={row} scope={scope} />
                   )}
@@ -758,12 +794,16 @@ export function AlertTable({
                   {subtitle && <span className="alert-sub">{subtitle}</span>}
                 </span>
                 {shown("display_status") && (
-                  <span role="cell" className="cell">
-                    <AlertStatus
-                      value={row.status}
-                      assigneeId={row.assignee_id}
-                      plain
-                    />
+                  <span role="cell" className="cell" data-field="status">
+                    {mark(
+                      row.id,
+                      "status",
+                      <AlertStatus
+                        value={row.status}
+                        assigneeId={row.assignee_id}
+                        plain
+                      />,
+                    )}
                   </span>
                 )}
                 <span role="cell" className="cell">
@@ -772,9 +812,13 @@ export function AlertTable({
                 {!narrow && (
                   <>
                     {shown("assignee_id") && (
-                      <span role="cell" className="owner-cell">
+                      <span
+                        role="cell"
+                        className="owner-cell"
+                        data-field="owner"
+                      >
                         <span className="cell" style={{ fontSize: 13 }}>
-                          {assignee}
+                          {mark(row.id, "owner", assignee)}
                         </span>
                       </span>
                     )}
