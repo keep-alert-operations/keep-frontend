@@ -919,8 +919,8 @@ export function AssistantPanel({
             </ul>
           )}
           <p className="ai-note ai-fine">
-            Only you can see your chats. Each one is deleted 30 days after its
-            last message.
+            Only you can see your chats. A chat is hidden 30 days after its last
+            activity.
           </p>
         </div>
       ) : (

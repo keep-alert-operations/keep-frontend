@@ -276,7 +276,7 @@ test("history lists chats and reopens one with its final cards", async ({
   await expect(list.getByRole("button").nth(2)).toContainText("Questions only");
   await expect(
     panel(page).getByText(
-      "Only you can see your chats. Each one is deleted 30 days after its last message.",
+      "Only you can see your chats. A chat is hidden 30 days after its last activity.",
     ),
   ).toBeVisible();
   await panel(page)
