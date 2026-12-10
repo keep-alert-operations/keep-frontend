@@ -15,7 +15,8 @@ export default defineConfig({
     ignoreHTTPSErrors: true,
     trace: "off",
     // Only on the throwaway smoke runner (keep-delivery .github/workflows/smoke.yml).
-    screenshot: process.env.KEEP_SMOKE_SCREENSHOTS === "1" ? "only-on-failure" : "off",
+    screenshot:
+      process.env.KEEP_SMOKE_SCREENSHOTS === "1" ? "only-on-failure" : "off",
     video: "off",
   },
 });
