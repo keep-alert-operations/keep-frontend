@@ -793,7 +793,12 @@ export function ChangeCard({
         {decided && (
           <div className="cc-f cc-f-row">
             <p>
-              Approved{" "}
+              {/* An undo runs without a preview, so this is where it says what
+                  it left out. */}
+              {proposal.undo_of && proposal.footnote && (
+                <>{proposal.footnote} </>
+              )}
+              {proposal.undo_of ? "Undone" : "Approved"}{" "}
               {proposal.decided_at ? (
                 <RelativeTime value={proposal.decided_at} />
               ) : (
