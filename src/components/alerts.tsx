@@ -60,6 +60,10 @@ import {
   useAssistantView,
   type ChangedField,
 } from "./assistant/context";
+import {
+  useReportedSelection,
+  useSelectionAfterApproval,
+} from "./assistant/selection";
 import { ViaAssistant, viaAssistant } from "./assistant/via";
 import {
   AlertGroups,
@@ -306,6 +310,13 @@ export function AlertFeed(scope: Scope) {
     viewTotal,
   ]);
   useEffect(() => () => reportFeed(undefined), [reportFeed]);
+  useReportedSelection(scope, selection);
+  useSelectionAfterApproval(
+    scope,
+    { ...applied, cel: viewCel },
+    selection,
+    setSelection,
+  );
   // An approval reads the Feed again so the changed cells show their values.
   const approvals = useRef(assistant.approvals);
   useEffect(() => {
@@ -318,8 +329,11 @@ export function AlertFeed(scope: Scope) {
     ? (id: string, field: ChangedField) =>
         highlights.cells.get(id)?.has(field) ?? false
     : undefined;
+  // While alerts are selected, the bulk bar covers the footer's middle.
   const highlighted = Boolean(
-    highlights && rows.some((row) => highlights.cells.has(row.id)),
+    !selection.size &&
+    highlights &&
+    rows.some((row) => highlights.cells.has(row.id)),
   );
   // The docked assistant needs the room; Incident comes back when it closes.
   const hide = assistant.docked ? ["active_incident_id"] : undefined;

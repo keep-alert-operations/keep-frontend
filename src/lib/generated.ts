@@ -2478,6 +2478,8 @@ export interface components {
       command_id: string;
       /** Edits */
       edits?: components["schemas"]["Edit"][] | null;
+      /** Selected Alert Ids */
+      selected_alert_ids?: string[] | null;
     };
     /** BulkCommand */
     BulkCommand: {
@@ -3770,6 +3772,8 @@ export interface components {
       /** Window Id */
       window_id?: string | null;
       feed?: components["schemas"]["Feed"] | null;
+      /** Selected Alert Ids */
+      selected_alert_ids?: string[] | null;
     };
     /**
      * ServiceNowPanel

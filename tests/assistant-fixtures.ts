@@ -212,6 +212,7 @@ export interface TurnAnswer {
 export interface CommandAnswer {
   status?: number;
   json: unknown;
+  meta?: Row;
 }
 export interface Options {
   role?: string;
@@ -367,7 +368,7 @@ export async function setup(page: Page, options: Options = {}) {
           json:
             reply.status && reply.status >= 400
               ? reply.json
-              : { data: reply.json },
+              : { data: reply.json, meta: reply.meta },
         });
       }
       return route.fulfill({

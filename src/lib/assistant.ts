@@ -72,6 +72,8 @@ export interface Message {
   created_at: string;
   text?: string;
   context_label?: string;
+  /** How many selected alerts the message was sent with (REV-80). */
+  selected_alerts?: number;
   steps?: Step[];
   blocks?: Block[];
 }
@@ -195,6 +197,8 @@ export interface ScreenContext {
   rule_id?: string;
   window_id?: string;
   feed?: FeedView;
+  /** The alerts ticked in the list, at most 100; absent when none are. */
+  selected_alert_ids?: string[];
 }
 export interface ProposalEdit {
   index: number;
@@ -259,6 +263,11 @@ export async function createChat(
 export type ProposalOperation = "approve" | "cancel" | "prepare-again" | "undo";
 export type ProposalAnswer =
   Proposal | { message: Message; proposal: Proposal };
+/**
+ * Runs one change card action. `approve` may name the selected alerts; its
+ * answer holds their current revisions and those of the card's own alerts in
+ * `meta.alert_revisions`.
+ */
 export async function proposalCommand(
   tenantId: string,
   proposalId: string,
@@ -266,17 +275,19 @@ export async function proposalCommand(
   commandId: string,
   csrf: string,
   edits?: ProposalEdit[],
-  signal?: AbortSignal,
+  selectedAlertIds?: string[],
 ): Promise<Envelope<ProposalAnswer>> {
   return request<ProposalAnswer>(
     `${base(tenantId)}/proposals/${encodeURIComponent(proposalId)}/${operation}`,
     {
       method: "POST",
       csrf,
-      signal,
       body: {
         command_id: commandId,
         ...(edits?.length ? { edits } : {}),
+        ...(operation === "approve" && selectedAlertIds?.length
+          ? { selected_alert_ids: selectedAlertIds }
+          : {}),
       },
     },
   );
@@ -413,3 +424,7 @@ export async function sendMessage(
   }
   return done;
 }
+
+/** A list's filter narrowed to these alerts. The line break ends a `//` comment. */
+export const celForAlerts = (cel: string, ids: string[]) =>
+  `(${cel}\n) && (id in ${JSON.stringify(ids)})`;

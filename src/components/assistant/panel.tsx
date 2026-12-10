@@ -25,7 +25,7 @@ import {
 } from "@/lib/assistant";
 import { Icon } from "../icons";
 import { ErrorNotice } from "../ui";
-import type { AssistantController } from "./context";
+import type { AssistantController, Revisions } from "./context";
 import {
   AlertIcon,
   Blocks,
@@ -39,6 +39,8 @@ import { ChangeCard, type CardOperation } from "./change-card";
 interface Turn {
   key: string;
   text: string;
+  /** How many selected alerts it was sent with. */
+  selected: number;
   steps: Step[];
   stored: boolean;
   answered: boolean;
@@ -60,6 +62,9 @@ interface Notice {
    * a `resend`. */
   userText?: string;
   retryText?: string;
+  /** The screen the message was first sent from; Try again keeps it, so "them"
+   * still means the alerts that were selected then (REV-80). */
+  context: ScreenContext;
   /** The server may have stored the message: Try again resends it as it was,
    * so a stored turn replays instead of running twice. */
   resend?: Resend;
@@ -187,8 +192,25 @@ interface Suggestion {
   text: string;
   change?: boolean;
 }
-/** Starting points for the screen the user is on, from the approved mock. */
-function suggestionsFor(section: string, hasId: boolean): Suggestion[] {
+/** Starting points for the screen the user is on, from the approved mocks. */
+function suggestionsFor(
+  section: string,
+  hasId: boolean,
+  selected: number,
+): Suggestion[] {
+  if (selected === 1)
+    return [
+      { text: "Assign it to me", change: true },
+      { text: "Why is it firing, and has it happened before?" },
+      { text: "Resolve it", change: true },
+    ];
+  if (selected)
+    return [
+      { text: "Assign them to me", change: true },
+      { text: "What do they have in common?" },
+      { text: "Resolve them", change: true },
+      { text: "Add a note that I’m looking into them", change: true },
+    ];
   switch (section) {
     case "alerts":
       return hasId
@@ -306,6 +328,42 @@ function ChatChip({ chat }: { chat: ChatSummary }) {
   return <span className="ai-chip n">Questions only</span>;
 }
 
+/** The user's message, with how many selected alerts went with it. */
+function Mine({
+  text,
+  selected = 0,
+  unsent = false,
+}: {
+  text?: string;
+  selected?: number;
+  unsent?: boolean;
+}) {
+  return (
+    <div className={`ai-me${unsent ? " ai-me-unsent" : ""}`}>
+      {text}
+      {selected > 0 && (
+        <span className="ai-me-sel">
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 4h16v16H4zM8 12l3 3 5-6" />
+          </svg>
+          {selected} selected alert{selected === 1 ? "" : "s"}
+        </span>
+      )}
+      {unsent && <span className="ai-unsent">Not sent</span>}
+    </div>
+  );
+}
+
 const ib = (path: string) => (
   <svg
     width="16"
@@ -335,6 +393,10 @@ export function AssistantPanel({
   const csrf = session.csrf_token;
   const canChange = controller.status?.can_change === true;
   const me = session.principal.display_name;
+  const screen = controller.screen;
+  // An approval takes the alerts selected when it runs, an Undo's included.
+  const selectedIds = useRef(screen.context.selected_alert_ids);
+  selectedIds.current = screen.context.selected_alert_ids;
   const links: Links = { tenantId, navigate };
 
   const [view, setView] = useState<"chat" | "history">(
@@ -462,7 +524,12 @@ export function AssistantPanel({
         chatRef.current = undefined;
         setChatId(undefined);
         setNotices([
-          { key: crypto.randomUUID(), code: "chat_gone", after: "" },
+          {
+            key: crypto.randomUUID(),
+            code: "chat_gone",
+            after: "",
+            context: screen.context,
+          },
         ]);
       } else setOpenError(failure);
     } finally {
@@ -471,21 +538,26 @@ export function AssistantPanel({
     }
   }
 
-  async function send(raw: string, retryOf?: string, resend?: Resend) {
+  async function send(raw: string, retryOf?: Notice) {
     const text = raw.trim();
     if (!text || text.length > MAX_MESSAGE || turnRef.current) return;
     if (retryOf)
       setNotices((list) =>
         list
-          .filter((notice) => notice.key !== retryOf || !notice.userText)
+          .filter((notice) => notice.key !== retryOf.key || !notice.userText)
           .map((notice) =>
-            notice.key === retryOf ? { ...notice, retried: true } : notice,
+            notice.key === retryOf.key ? { ...notice, retried: true } : notice,
           ),
       );
     const key = crypto.randomUUID();
+    const sent: Resend = retryOf?.resend ?? {
+      command_id: crypto.randomUUID(),
+      context: retryOf?.context ?? screen.context,
+    };
     const local: Turn = {
       key,
       text,
+      selected: sent.context.selected_alert_ids?.length ?? 0,
       steps: [],
       stored: false,
       answered: false,
@@ -502,13 +574,9 @@ export function AssistantPanel({
       truncated = false,
       done = false;
     let steps: Step[] = [];
-    let failed: Omit<Notice, "key" | "after"> | undefined;
+    let failed: Omit<Notice, "key" | "after" | "context"> | undefined;
     // Only a refusal before the stream proves the message wasn't stored.
     let definite = false;
-    const sent: Resend = resend ?? {
-      command_id: crypto.randomUUID(),
-      context: controller.screen.context,
-    };
     let chat = chatRef.current;
     try {
       if (!chat) {
@@ -619,9 +687,10 @@ export function AssistantPanel({
         ...failed,
         key,
         after: lastId,
+        context: sent.context,
         userText: stored ? undefined : text,
         // A resent message stays resent: its first try may still be stored.
-        resend: stored || (definite && !resend) ? undefined : sent,
+        resend: stored || (definite && !retryOf?.resend) ? undefined : sent,
         steps: answered ? undefined : steps,
       };
       setNotices((list) => [...list, notice]);
@@ -646,13 +715,14 @@ export function AssistantPanel({
     setCardBusy((value) => ({ ...value, [proposal.id]: operation }));
     setCardErrors((value) => ({ ...value, [proposal.id]: undefined }));
     try {
-      const { data } = await proposalCommand(
+      const { data, meta } = await proposalCommand(
         tenantId,
         proposal.id,
         operation,
         commandId,
         csrf,
         edits,
+        selectedIds.current,
       );
       actionIds.current.delete(idKey);
       // An undo still runs after the user switched tenant.
@@ -665,7 +735,8 @@ export function AssistantPanel({
         if (operation === "undo") await command(data.proposal, "approve");
       } else if (data && "id" in data) {
         setProposals((list) => upsert(list, data));
-        if (operation === "approve") controller.approved(data);
+        if (operation === "approve")
+          controller.approved(data, (meta?.alert_revisions ?? {}) as Revisions);
       }
     } catch (failure) {
       if (!outcomeUnknown(failure)) actionIds.current.delete(idKey);
@@ -708,8 +779,9 @@ export function AssistantPanel({
   const empty =
     !messages.length && !turn && !notices.length && !opening && !openError;
   const suggestions = suggestionsFor(
-    controller.screen.section,
-    controller.screen.hasId,
+    screen.section,
+    screen.hasId,
+    screen.selected,
   ).filter((item) => canChange || !item.change);
   const roleLabel = `${tenant.role === "view" ? "View" : tenant.role === "admin" ? "Admin" : "Edit"} access`;
   const known = new Set(messages.map((item) => item.id));
@@ -735,15 +807,13 @@ export function AssistantPanel({
     const copy = noticeCopy(notice);
     return (
       <div key={notice.key} className="ai-turn">
-        {notice.userText &&
-          (notice.resend ? (
-            <div className="ai-me">{notice.userText}</div>
-          ) : (
-            <div className="ai-me ai-me-unsent">
-              {notice.userText}
-              <span className="ai-unsent">Not sent</span>
-            </div>
-          ))}
+        {notice.userText && (
+          <Mine
+            text={notice.userText}
+            selected={notice.context.selected_alert_ids?.length}
+            unsent={!notice.resend}
+          />
+        )}
         {notice.steps && <Steps steps={notice.steps} />}
         {notice.code === "stopped" ? (
           <p className="ai-note">Stopped. Finished steps are kept.</p>
@@ -765,9 +835,7 @@ export function AssistantPanel({
               type="button"
               className="btn btn-sm"
               disabled={Boolean(turn)}
-              onClick={() =>
-                void send(notice.retryText!, notice.key, notice.resend)
-              }
+              onClick={() => void send(notice.retryText!, notice)}
             >
               Try again
             </button>
@@ -857,10 +925,13 @@ export function AssistantPanel({
           {ib(
             "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
           )}
-          <span>
-            Sees your screen: <b>{controller.screen.label}</b>
-            {controller.screen.detail ? ` ${controller.screen.detail}` : ""}
+          <span className="asst-ctx-l" title={screen.label}>
+            Sees your screen: <b>{screen.label}</b>
+            {screen.detail ? ` ${screen.detail}` : ""}
           </span>
+          {screen.selected > 0 && (
+            <span className="ai-chip new">{screen.selected} selected</span>
+          )}
         </div>
       )}
       {view === "history" ? (
@@ -968,7 +1039,13 @@ export function AssistantPanel({
               </div>
               {suggestions.length > 0 && (
                 <div className="ai-sugs">
-                  <span className="ai-sugs-l">For this view</span>
+                  <span className="ai-sugs-l">
+                    {screen.selected === 0
+                      ? "For this view"
+                      : screen.selected === 1
+                        ? "For the selected alert"
+                        : `For the ${screen.selected} selected alerts`}
+                  </span>
                   {suggestions.map((item) => (
                     <button
                       key={item.text}
@@ -1000,7 +1077,7 @@ export function AssistantPanel({
           {messages.map((item) => (
             <Fragment key={item.id}>
               {item.role === "user" ? (
-                <div className="ai-me">{item.text}</div>
+                <Mine text={item.text} selected={item.selected_alerts} />
               ) : (
                 <div className="ai-msg">
                   <Steps steps={item.steps ?? []} />
@@ -1025,7 +1102,9 @@ export function AssistantPanel({
             .map(noticeView)}
           {turn && (
             <div className="ai-turn">
-              {!turn.stored && <div className="ai-me">{turn.text}</div>}
+              {!turn.stored && (
+                <Mine text={turn.text} selected={turn.selected} />
+              )}
               {!turn.answered && (
                 <>
                   <Steps steps={turn.steps} />
