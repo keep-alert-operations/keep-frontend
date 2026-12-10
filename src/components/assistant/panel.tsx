@@ -655,10 +655,14 @@ export function AssistantPanel({
         edits,
       );
       actionIds.current.delete(idKey);
-      if (!alive.current) return;
+      // An undo still runs after the user switched tenant.
+      if (!alive.current && operation !== "undo") return;
       if (data && "proposal" in data && "message" in data) {
         setMessages((list) => upsert(list, data.message));
         setProposals((list) => upsert(list, data.proposal));
+        // Pressing Undo is the approval: its change arrives approving and runs
+        // at once. This card stays busy until then, so it can't be undone twice.
+        if (operation === "undo") await command(data.proposal, "approve");
       } else if (data && "id" in data) {
         setProposals((list) => upsert(list, data));
         if (operation === "approve") controller.approved(data);

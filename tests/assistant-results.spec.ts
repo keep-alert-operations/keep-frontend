@@ -284,14 +284,17 @@ test("a long change folds after five items", async ({ page }) => {
 });
 
 /**
- * Requirements: REV-79; assistant 7; verification Keep assistant 11. Undo of
- * an applied change prepares the inverse change, which needs approval.
+ * Requirements: REV-79; assistant 7; verification Keep assistant 11. One
+ * press of Undo puts the change back: the inverse change runs at once, never
+ * asks for approval, says what it left out, and the Feed shows the result.
  */
-test("Undo prepares the inverse change for approval", async ({ page }) => {
+test("Undo changes it back without asking for approval", async ({ page }) => {
   const inverse = {
     ...assignProposal(1, { id: "p-undo", message_id: "m6" }),
+    state: "approving",
     title: "Undo: give the alert back",
     icon: "undo",
+    footnote: "3 alerts without an owner were left out.",
     undo_of: assignProposal().id,
     items: [
       {
@@ -320,39 +323,114 @@ test("Undo prepares the inverse change for approval", async ({ page }) => {
       },
     ],
   };
-  const recorded = await propose(page, {
-    command: (operation) =>
-      operation === "approve"
-        ? { json: decided(assignProposal(), "applied") }
-        : operation === "undo"
-          ? {
-              json: {
-                message: answer("m6", [
-                  paragraph("This puts the alert back as it was."),
-                ]),
-                proposal: inverse,
-              },
-            }
-          : undefined,
+  let finish = () => {};
+  const finished = new Promise<void>((resolve) => (finish = resolve));
+  let recorded!: Recorded;
+  recorded = await propose(page, {
+    command: (operation, id) => {
+      if (operation === "undo")
+        return {
+          json: {
+            message: answer("m6", [paragraph("Here is the undo.")]),
+            proposal: inverse,
+          },
+        };
+      if (operation !== "approve") return undefined;
+      if (id !== "p-undo") {
+        assignInFeed(recorded, 4);
+        return { json: decided(assignProposal(), "applied") };
+      }
+      recorded.alerts = recorded.alerts.map((row, index) =>
+        index === 0
+          ? { ...row, assignee_id: null, assignee_display_name: null }
+          : row,
+      );
+      return { json: decided(inverse, "applied") };
+    },
   });
   await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
-  await panel(page).getByRole("button", { name: "Undo" }).click();
+  await expect(card(page)).toHaveAttribute("data-proposal-state", "applied");
+  await page.route("**/assistant/proposals/p-undo/approve", async (route) => {
+    await finished;
+    await route.fallback();
+  });
+  const press = card(page).first().getByRole("button", { name: "Undo" });
+  await press.click();
   await expect(card(page)).toHaveCount(2);
   const undo = card(page).nth(1);
   await expect(
     undo.getByRole("heading", { name: "Undo: give the alert back" }),
   ).toBeVisible();
-  await expect(undo).toHaveAttribute("data-proposal-state", "pending");
+  // While it runs there is nothing to approve, finish or undo a second time.
+  await expect(undo).toHaveAttribute("data-proposal-state", "approving");
+  await expect(undo).toContainText("Applying the changes one by one…");
+  await expect(undo.getByRole("button")).toHaveCount(0);
+  await expect(press).toBeDisabled();
+  finish();
+  await expect(undo).toHaveAttribute("data-proposal-state", "applied");
   await expect(undo.locator(".dl").nth(1)).toHaveText(
     /Owner\s*was DL\s*Dana Levi \(you\)\s*Unassigned/,
   );
+  await expect(undo).toContainText(
+    "3 alerts without an owner were left out. Undone",
+  );
+  await expect(undo.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+  await expect(press).toBeEnabled();
   await expect(
-    undo.getByRole("button", { name: "Approve 1 change" }),
-  ).toBeVisible();
-  expect(recorded.commands.map((item) => item.operation)).toEqual([
-    "approve",
-    "undo",
+    page
+      .locator(`[data-alert-id="${feedAlerts()[0].id}"]`)
+      .locator('[data-field="owner"] .cell-chg'),
+  ).toHaveText("Unassigned");
+  expect(recorded.commands.map((item) => [item.operation, item.id])).toEqual([
+    ["approve", assignProposal().id],
+    ["undo", assignProposal().id],
+    ["approve", "p-undo"],
   ]);
+});
+
+/**
+ * Requirements: REV-79; assistant 6, 7; verification Keep assistant 11. Undo
+ * leaves an item someone changed since as it is and says who changed it;
+ * Prepare it again is the way to replace that change after a preview.
+ */
+test("Undo leaves what someone changed since and says why", async ({
+  page,
+}) => {
+  const inverse = {
+    ...assignProposal(1, { id: "p-undo", message_id: "m6" }),
+    state: "approving",
+    title: "Undo: Assign 4 alerts to you",
+    icon: "undo",
+    undo_of: assignProposal().id,
+  };
+  const kept = decided(inverse, "not_applied");
+  const reason = "Omer Katz took it 20 seconds before you pressed Undo.";
+  for (const item of kept.items)
+    Object.assign((item as Row).result as Row, { reason });
+  await propose(page, {
+    command: (operation, id) =>
+      operation === "undo"
+        ? {
+            json: {
+              message: answer("m6", [paragraph("Here is the undo.")]),
+              proposal: inverse,
+            },
+          }
+        : operation === "approve"
+          ? {
+              json:
+                id === "p-undo" ? kept : decided(assignProposal(), "applied"),
+            }
+          : undefined,
+  });
+  await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+  await card(page).first().getByRole("button", { name: "Undo" }).click();
+  const undo = card(page).nth(1);
+  await expect(undo).toHaveAttribute("data-proposal-state", "not_applied");
+  await expect(undo.locator(".cc-why").first()).toHaveText(reason);
+  await expect(
+    panel(page).getByRole("button", { name: "Prepare it again" }),
+  ).toBeVisible();
 });
 
 /**
