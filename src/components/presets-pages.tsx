@@ -49,6 +49,11 @@ import { CelCode, Dialog, PresetEditor } from "./definition-editor";
 import { LinkIncidentDialog } from "./link-incident";
 import { ConfigurationHistory } from "./configuration-history";
 import { AlarmBanner, NoisyChip, useAlarm } from "./preset-alarm";
+import { useAssistantView } from "./assistant/context";
+import {
+  useReportedSelection,
+  useSelectionAfterApproval,
+} from "./assistant/selection";
 
 /** Routes this area's list, detail, editor and history screens. */
 export function PresetPages(scope: Scope & { section: string; id?: string }) {
@@ -887,6 +892,29 @@ function PresetResults({
   const expandedGroups = grouped.groups.some(
     (group) => !grouped.isCollapsed(group),
   );
+  useReportedSelection(scope, selection);
+  useSelectionAfterApproval(
+    scope,
+    {
+      cel: composeCel(cel, quick, scope.session.principal.id),
+      q,
+      include_suppressed: suppressed,
+    },
+    selection,
+    setSelection,
+  );
+  function reread() {
+    setRefresh((value) => value + 1);
+    if (showGroups) grouped.first.reload();
+  }
+  // An approved assistant change shows here as it does in the Feed (REV-80).
+  const { approvals } = useAssistantView();
+  const seenApprovals = useRef(approvals);
+  useEffect(() => {
+    if (seenApprovals.current === approvals) return;
+    seenApprovals.current = approvals;
+    reread();
+  }, [approvals]);
   async function rowCommand(
     row: RecordData,
     kind: AlertCommandKind,
@@ -902,10 +930,7 @@ function PresetResults({
         },
       ),
     );
-    if (done) {
-      setRefresh((value) => value + 1);
-      if (showGroups) grouped.first.reload();
-    }
+    if (done) reread();
     return done;
   }
   const rows = page.result?.data ?? [];
@@ -1331,8 +1356,7 @@ function PresetResults({
         selection={selection}
         onDone={() => {
           setSelection(new Map());
-          setRefresh((value) => value + 1);
-          if (showGroups) grouped.first.reload();
+          reread();
         }}
         onClear={() => setSelection(new Map())}
       />
@@ -1347,10 +1371,7 @@ function PresetResults({
         <LinkIncidentDialog
           scope={scope}
           alert={linking}
-          onDone={() => {
-            setRefresh((value) => value + 1);
-            if (showGroups) grouped.first.reload();
-          }}
+          onDone={reread}
           onClose={() => setLinking(undefined)}
         />
       )}

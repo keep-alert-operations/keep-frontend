@@ -1,9 +1,10 @@
 "use client";
 /**
  * Shared assistant state (REV-79; assistant 2): the panel's open and docked
- * state, what the user is looking at, "Show in Feed" requests and the Feed
- * cells the last approval changed. Workspace owns it above the tenant key, so
- * it follows the user between screens; tenant-specific parts reset on switch.
+ * state, what the user is looking at and has selected (REV-80), "Show in Feed"
+ * requests and what the last approval changed. Workspace owns it above the
+ * tenant key, so it follows the user between screens; tenant-specific parts
+ * reset on switch.
  */
 import {
   createContext,
@@ -48,25 +49,36 @@ export interface Highlights {
 interface Reports {
   reportTitle: (title: string | undefined) => void;
   reportFeed: (report: FeedReport | undefined) => void;
+  /** The IDs of the alerts ticked in the list on screen. */
+  reportSelection: (ids: string[]) => void;
   consumeFeedRequest: (nonce: number) => void;
 }
+/** Alert IDs with their current revision. */
+export type Revisions = Record<string, string>;
 export interface AssistantView {
   /** The panel is docked on the right and the page is narrower. */
   docked: boolean;
   feedRequest?: FeedRequest;
   highlights?: Highlights;
-  /** Counts approvals in this tenant; the Feed rereads when it changes. */
+  /** Counts approvals in this tenant; alert lists reread when it changes. */
   approvals: number;
+  /** The selected alerts' revisions right after the last approval. */
+  revisions: Revisions;
 }
+
+const NONE: string[] = [];
+const NO_REVISIONS: Revisions = {};
 
 const ReportsContext = createContext<Reports>({
   reportTitle: () => {},
   reportFeed: () => {},
+  reportSelection: () => {},
   consumeFeedRequest: () => {},
 });
 const ViewContext = createContext<AssistantView>({
   docked: false,
   approvals: 0,
+  revisions: NO_REVISIONS,
 });
 
 export function useAssistantReports() {
@@ -129,6 +141,8 @@ export interface Screen {
   hasId: boolean;
   label: string;
   detail?: string;
+  /** How many alerts are ticked; their IDs are in the context. */
+  selected: number;
   context: ScreenContext;
 }
 
@@ -137,12 +151,15 @@ function describeScreen(
   id: string | undefined,
   title: string | undefined,
   feed: FeedReport | undefined,
+  selection: string[],
 ): Screen {
   const contextSection = SECTIONS[section] ?? "other";
   // "Loading dashboard…" and similar placeholders aren't names.
   if (title?.endsWith("…")) title = undefined;
   const objectId = id && id !== "new" ? id : undefined;
   const context: ScreenContext = { section: contextSection };
+  const selected = selection.length;
+  if (selected) context.selected_alert_ids = selection;
   const field = ID_FIELDS[section];
   if (objectId && field)
     (context as unknown as Record<string, unknown>)[field] = objectId;
@@ -158,10 +175,12 @@ function describeScreen(
       section,
       hasId: false,
       label: feed?.label ?? "Feed",
+      // Two numbers side by side would compete; the selected count wins.
       detail:
-        total === undefined
+        total === undefined || selected
           ? undefined
           : `(${total.toLocaleString()} alert${total === BigInt(1) ? "" : "s"})`,
+      selected,
       context,
     };
   }
@@ -169,7 +188,7 @@ function describeScreen(
     objectId && singular && title && title !== singular
       ? `${singular} · ${title}`
       : (title ?? (objectId && singular ? singular : plural));
-  return { section, hasId: Boolean(objectId), label, context };
+  return { section, hasId: Boolean(objectId), label, selected, context };
 }
 
 export interface AssistantController {
@@ -187,7 +206,7 @@ export interface AssistantController {
   toggle: (opener?: Element | null) => void;
   close: () => void;
   showInFeed: (cel: string, includeSuppressed?: boolean) => void;
-  approved: (proposal: Proposal) => void;
+  approved: (proposal: Proposal, revisions: Revisions) => void;
   tile: React.RefObject<HTMLButtonElement | null>;
   reports: Reports;
   view: AssistantView;
@@ -252,10 +271,12 @@ export function useAssistantController({
   const [feedRequest, setFeedRequest] = useState<FeedRequest>();
   const [highlights, setHighlights] = useState<Highlights>();
   const [approvals, setApprovals] = useState(0);
+  const [revisions, setRevisions] = useState(NO_REVISIONS);
+  const [selection, setSelection] = useState(NONE);
   const [startWithHistory, setStartWithHistory] = useState(false);
 
   // A new tenant closes the open chat and shows that tenant's chats; Feed
-  // requests and highlighted cells belong to the tenant they were made in.
+  // requests, selected alerts and highlighted cells belong to their own tenant.
   // Adjusted while rendering, so the panel mounts with the new start view.
   const [seenTenant, setSeenTenant] = useState(tenantId);
   if (seenTenant !== tenantId) {
@@ -263,6 +284,8 @@ export function useAssistantController({
     setHighlights(undefined);
     setFeedRequest(undefined);
     setApprovals(0);
+    setRevisions(NO_REVISIONS);
+    setSelection(NONE);
     setStartWithHistory(seenTenant !== undefined && tenantId !== undefined);
   }
 
@@ -359,7 +382,7 @@ export function useAssistantController({
     },
     [tenantId],
   );
-  const approved = useCallback((proposal: Proposal) => {
+  const approved = useCallback((proposal: Proposal, next: Revisions) => {
     const cells = new Map<string, Set<ChangedField>>();
     for (const item of proposal.items) {
       if (
@@ -379,6 +402,7 @@ export function useAssistantController({
     setHighlights(
       cells.size ? { cells, until: Date.now() + 5 * 60 * 1000 } : undefined,
     );
+    setRevisions(next);
     setApprovals((value) => value + 1);
   }, []);
 
@@ -388,6 +412,10 @@ export function useAssistantController({
       reportFeed: (value) =>
         setFeed((previous) =>
           JSON.stringify(previous) === JSON.stringify(value) ? previous : value,
+        ),
+      reportSelection: (ids) =>
+        setSelection((previous) =>
+          previous.join() === ids.join() ? previous : ids,
         ),
       consumeFeedRequest: (value) =>
         setFeedRequest((previous) =>
@@ -405,12 +433,13 @@ export function useAssistantController({
           : undefined,
       highlights,
       approvals,
+      revisions,
     }),
-    [docked, feedRequest, tenantId, highlights, approvals],
+    [docked, feedRequest, tenantId, highlights, approvals, revisions],
   );
   const screen = useMemo(
-    () => describeScreen(section, id, title, feed),
-    [section, id, title, feed],
+    () => describeScreen(section, id, title, feed, selection),
+    [section, id, title, feed, selection],
   );
   return {
     enabled,
