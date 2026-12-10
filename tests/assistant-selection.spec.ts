@@ -3,6 +3,7 @@
  * that keeps eight alerts and a search index which can trail them.
  */
 import { expect, test, type Page } from "@playwright/test";
+import { celForAlerts } from "../src/lib/assistant";
 import {
   answer,
   assignProposal,
@@ -591,7 +592,7 @@ for (const [where, path] of Object.entries(lists)) {
     await expect(page.locator("[data-alert-id]")).toHaveCount(5);
     await expect.poll(() => state.checks.length).toBeGreaterThan(0);
     expect(state.checks[0]).toMatchObject({
-      cel: `(${filter}) && (id in ${JSON.stringify(all.map(idOf))})`,
+      cel: `(${filter}\n) && (id in ${JSON.stringify(all.map(idOf))})`,
       q: "",
       include_suppressed: false,
       limit: 8,
@@ -779,6 +780,12 @@ test("a late answer for another filter drops nothing", async ({ page }) => {
  * bulk bar sits over the table footer, so its note about highlighted cells
  * waits until nothing is selected; the cells are marked either way.
  */
+test("a filter that ends in a comment can be narrowed to the selection", () => {
+  expect(celForAlerts('severity == "critical" // only these', ["a", "b"])).toBe(
+    '(severity == "critical" // only these\n) && (id in ["a","b"])',
+  );
+});
+
 test("the highlighted cells note is hidden while alerts are selected", async ({
   page,
 }) => {

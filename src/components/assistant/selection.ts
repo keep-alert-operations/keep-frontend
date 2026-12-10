@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { RecordData, request, tenantPath } from "@/lib/api";
+import { celForAlerts } from "@/lib/assistant";
 import { DEFAULT_SORT, alertVocabulary } from "@/lib/preset-choices";
 import type { Scope } from "../workspace";
 import {
@@ -99,7 +100,7 @@ export function useSelectionAfterApproval(
         method: "POST",
         csrf: scope.session.csrf_token,
         body: {
-          cel: `(${filter.cel}) && (id in ${JSON.stringify(current.ids)})`,
+          cel: celForAlerts(filter.cel, current.ids),
           sort: DEFAULT_SORT,
           columns: alertVocabulary(scope.tenant.kind).defaultColumns,
           q: filter.q,

@@ -424,3 +424,7 @@ export async function sendMessage(
   }
   return done;
 }
+
+/** A list's filter narrowed to these alerts. The line break ends a `//` comment. */
+export const celForAlerts = (cel: string, ids: string[]) =>
+  `(${cel}\n) && (id in ${JSON.stringify(ids)})`;
