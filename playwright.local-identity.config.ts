@@ -14,7 +14,9 @@ export default defineConfig({
     // The Product API's LDAP and ADAPI connections don't use this setting.
     ignoreHTTPSErrors: true,
     trace: "off",
-    screenshot: "off",
+    // Only on the throwaway smoke runner (keep-delivery .github/workflows/smoke.yml).
+    screenshot:
+      process.env.KEEP_SMOKE_SCREENSHOTS === "1" ? "only-on-failure" : "off",
     video: "off",
   },
 });
