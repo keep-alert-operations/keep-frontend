@@ -629,12 +629,15 @@ for (const [where, path] of Object.entries(lists)) {
     await tick(page, 1, 2, 3, 4);
     await ask(page, "Resolve them");
     await approve(page);
-    await expect.poll(() => state.checks.length).toBe(1);
+    // Each reload of the live version repeats the search, and the mocked live
+    // stream ends after one event, so its reconnects can add searches here too.
+    await expect.poll(() => state.checks.length).toBeGreaterThan(0);
+    const before = state.checks.length;
     // The index moves on, but not as far as this change.
     state.searchable += 1;
     await expect
       .poll(() => state.checks.length, { timeout: 15000 })
-      .toBeGreaterThan(1);
+      .toBeGreaterThan(before);
     await expect(bar(page)).toContainText("4 selected");
     await page.getByLabel(`Select ${named(4)}`).uncheck();
     await tick(page, 4, 5);
