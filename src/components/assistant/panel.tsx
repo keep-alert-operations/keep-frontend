@@ -600,11 +600,27 @@ export function AssistantPanel({
         csrf,
         abort.signal,
         {
-          onTurn(message) {
+          onTurn(message, cancelled) {
             if (!current()) return;
             stored = true;
             lastId = message.id;
             setMessages((list) => upsert(list, message));
+            // Writing again cancelled the cards that waited (REV-81): only
+            // the card this message leads to can be approved.
+            if (cancelled.length)
+              setProposals((list) =>
+                list.map((proposal) =>
+                  cancelled.includes(proposal.id)
+                    ? {
+                        ...proposal,
+                        state: "cancelled",
+                        cancelled_by_message: true,
+                        decided_at: proposal.decided_at ?? message.created_at,
+                        can_undo: false,
+                      }
+                    : proposal,
+                ),
+              );
             setTurn((value) =>
               value?.key === key ? { ...value, stored: true } : value,
             );

@@ -155,6 +155,8 @@ export interface Proposal {
   actions?: AnswerAction[] | null;
   undo_of?: string | null;
   can_undo: boolean;
+  /** A later message of the user cancelled it while it waited (REV-81). */
+  cancelled_by_message?: boolean;
 }
 export interface ChatSummary {
   id: string;
@@ -294,7 +296,11 @@ export async function proposalCommand(
 }
 
 export interface TurnHandlers {
-  onTurn: (message: Message) => void;
+  /**
+   * The message is stored. `cancelled` names the waiting proposals it
+   * cancelled (REV-81): IDs only, so the panel marks those cards itself.
+   */
+  onTurn: (message: Message, cancelled: string[]) => void;
   onStep: (step: Step) => void;
   onMessage: (message: Message) => void;
   onProposal: (proposal: Proposal) => void;
@@ -388,9 +394,20 @@ export async function sendMessage(
         return;
       }
       if (!data || typeof data !== "object") return;
-      if (event.type === "turn" && data.user_message)
-        handlers.onTurn(data.user_message as Message);
-      else if (event.type === "step") handlers.onStep(data as unknown as Step);
+      if (event.type === "turn" && data.user_message) {
+        handlers.onTurn(
+          data.user_message as Message,
+          Array.isArray(data.cancelled_proposal_ids)
+            ? data.cancelled_proposal_ids.filter(
+                (id): id is string => typeof id === "string",
+              )
+            : [],
+        );
+        // Too many cancelled cards to name: read the chat after the turn.
+        if (data.cancelled_proposals_truncated === true)
+          handlers.onTruncated("");
+      } else if (event.type === "step")
+        handlers.onStep(data as unknown as Step);
       else if (event.type === "message" && data.message)
         handlers.onMessage(data.message as Message);
       else if (event.type === "proposal") {

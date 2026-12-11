@@ -316,6 +316,166 @@ test("history lists chats and reopens one with its final cards", async ({
 });
 
 /**
+ * Requirements: REV-81; assistant 5, 6; verification Keep assistant 26. A
+ * card's reply action sends a new message; once it is stored the old card
+ * shrinks to one line without Approve, only the new card can be approved,
+ * and Prepare it again brings the old change back.
+ */
+test("a new message cancels the waiting card and only the new one can be approved", async ({
+  page,
+}) => {
+  const first = assignProposal(4, {
+    actions: [
+      { kind: "reply", label: "Change the time", text: "Change the time" },
+    ],
+  });
+  const second = assignProposal(1, {
+    id: "00000000-0000-4000-8000-00000000p002",
+    message_id: "a1",
+    title: "Assign 1 alert to you",
+  });
+  const again = assignProposal(4, {
+    id: "00000000-0000-4000-8000-00000000p003",
+    message_id: "a2",
+  });
+  const recorded = await setup(page, {
+    turn: (body, index) => ({
+      stream:
+        index === 0
+          ? proposalTurn(String(body.text), first)
+          : sse(
+              [
+                "turn",
+                {
+                  user_message: userMessage("u1", String(body.text)),
+                  cancelled_proposal_ids: [first.id],
+                },
+              ],
+              ["message", { message: answer("a1", [paragraph("Updated.")]) }],
+              ["proposal", { proposal: second }],
+              ["done", {}],
+            ),
+    }),
+    command: (operation, id) =>
+      operation === "prepare-again" && id === first.id
+        ? {
+            json: {
+              message: answer("a2", [
+                paragraph("I prepared this change again."),
+              ]),
+              proposal: again,
+            },
+          }
+        : undefined,
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill("Take the critical alerts nobody owns");
+  await composer(page).press("Enter");
+  const cards = panel(page).locator("section.cc");
+  await expect(
+    panel(page).getByRole("button", { name: "Approve 4 changes" }),
+  ).toBeVisible();
+
+  await panel(page).getByRole("button", { name: "Change the time" }).click();
+  await expect(cards).toHaveCount(2);
+  const old = cards.nth(0);
+  await expect(old).toHaveAttribute("data-proposal-state", "cancelled");
+  await expect(old).toContainText("Assign 4 alerts to you");
+  await expect(old).toContainText(
+    "Cancelled because you wrote again · nothing changed.",
+  );
+  await expect(old).not.toContainText("Owner"); // no preview rows
+  await expect(old.getByRole("button")).toHaveText(["Prepare it again"]);
+  await expect(cards.nth(1)).toHaveAttribute("data-proposal-state", "pending");
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveText(["Approve 1 change"]);
+  expect(recorded.messages.map((item) => item.body.text)).toEqual([
+    "Take the critical alerts nobody owns",
+    "Change the time",
+  ]);
+
+  await old.getByRole("button", { name: "Prepare it again" }).click();
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(2)).toHaveAttribute("data-proposal-state", "pending");
+  expect(recorded.commands.map((item) => [item.operation, item.id])).toEqual([
+    ["prepare-again", first.id],
+  ]);
+});
+
+/**
+ * Requirements: REV-81; assistant 5, 9; verification Keep assistant 26.
+ * Reopening a chat shows a card cancelled by a later message as one line,
+ * and a card cancelled with its button in full.
+ */
+test("a reopened chat shows the card a later message cancelled as one line", async ({
+  page,
+}) => {
+  const byMessage = {
+    ...assignProposal(4),
+    state: "cancelled",
+    decided_at: "2026-12-07T09:05:00Z",
+    cancelled_by_message: true,
+  };
+  const byButton = {
+    ...assignProposal(1, { id: "p-button", message_id: "m4" }),
+    state: "cancelled",
+    title: "Assign 1 alert to you",
+  };
+  await setup(page, {
+    chats: () => [
+      {
+        id: chatId,
+        title: "Critical alerts nobody owns",
+        created_at: "2026-12-07T09:00:00Z",
+        updated_at: "2026-12-07T09:00:00Z",
+        applied_items: 0,
+        pending_proposals: 0,
+      },
+    ],
+    chat: (id) =>
+      id === chatId
+        ? {
+            id,
+            title: "Critical alerts nobody owns",
+            created_at: "2026-12-07T09:00:00Z",
+            updated_at: "2026-12-07T09:00:00Z",
+            messages: [
+              userMessage("m1", "Take the critical alerts nobody owns"),
+              answer("m2", [paragraph("I found 4 critical alerts.")]),
+              userMessage("m3", "Only the refund one"),
+              answer("m4", [paragraph("Here it is.")]),
+            ],
+            proposals: [byMessage, byButton],
+          }
+        : undefined,
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await panel(page)
+    .getByRole("button", { name: "Your chats from the last 30 days" })
+    .click();
+  await panel(page)
+    .getByRole("list", { name: "Your chats" })
+    .getByRole("button", { name: /Critical alerts nobody owns/ })
+    .click();
+  const cards = panel(page).locator("section.cc");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText(
+    "Cancelled because you wrote again · nothing changed.",
+  );
+  await expect(cards.nth(0)).not.toContainText("Owner");
+  await expect(cards.nth(1)).toContainText("Owner");
+  await expect(
+    panel(page).getByText("Cancelled · nothing changed."),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveCount(0);
+});
+
+/**
  * Requirements: REV-79; assistant 2, 9. Switching tenant closes the open
  * chat and shows that tenant's chats; requests go to the new tenant.
  */

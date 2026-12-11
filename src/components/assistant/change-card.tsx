@@ -5,6 +5,7 @@
  * rendered generically by kind; keep-api builds every value from real state.
  */
 import { useEffect, useId, useRef, useState } from "react";
+import { ApiError } from "@/lib/api";
 import type {
   AnswerAction,
   FieldRow,
@@ -648,6 +649,48 @@ export function ChangeCard({
     const active = document.activeElement;
     if (!active || active === document.body) card.current?.focus();
   }, [state]);
+  // The user wrote again while it waited (REV-81): one line, no preview and no
+  // Approve, so only the newer card can be approved. Prepare it again brings
+  // it back, for example after the turn that cancelled it failed.
+  if (state === "cancelled" && proposal.cancelled_by_message)
+    return (
+      <section
+        ref={card}
+        tabIndex={-1}
+        className="cc cc-line"
+        aria-labelledby={titleId}
+        data-proposal-state={state}
+      >
+        <div className="cc-h">
+          <span className="cc-ico" aria-hidden="true">
+            <ProposalIcon name={proposal.icon} />
+          </span>
+          <h3 id={titleId}>{proposal.title}</h3>
+          <span className={`ai-chip ${tone}`}>{chip}</span>
+        </div>
+        <div className="cc-f cc-f-row">
+          <p>Cancelled because you wrote again · nothing changed.</p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={Boolean(busy)}
+            onClick={() => onCommand("prepare-again")}
+          >
+            Prepare it again
+          </button>
+        </div>
+        {/* An Approve that lost the race with the message says only what the
+            line already says, so just a failed Prepare it again shows. */}
+        {Boolean(error) &&
+          !(
+            error instanceof ApiError && error.code === "proposal_not_pending"
+          ) && (
+            <div className="cc-f">
+              <ErrorNotice error={error} />
+            </div>
+          )}
+      </section>
+    );
   return (
     <>
       <section

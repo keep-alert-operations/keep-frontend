@@ -769,6 +769,11 @@
 .cc-f .cc-need {
   color: var(--warning);
 }
+/* A card cancelled because the user wrote again (REV-81): header and footer
+   only, so one rule between them. */
+.cc-line .cc-h {
+  border-bottom: 0;
+}
 .cc-a {
   display: flex;
   flex-wrap: wrap;
