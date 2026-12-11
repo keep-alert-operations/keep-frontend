@@ -39,10 +39,14 @@
 .rl-search {
   width: 260px;
 }
+/* The name keeps 130px. A narrower page, such as one beside the docked
+   assistant, scrolls the table sideways instead of covering the name.
+   130px still fits a 1280px window with the assistant closed. */
 .g-rule {
   grid-template-columns:
-    34px minmax(0, 1fr)
+    34px minmax(130px, 1fr)
     100px 90px 170px 80px 100px 130px 150px;
+  min-width: min-content;
 }
 .rl-row {
   min-height: 60px;
@@ -450,9 +454,6 @@ input.rl-add {
   .th-scroll,
   .th-body {
     overflow: visible;
-  }
-  .g-rule {
-    min-width: 1000px;
   }
   .rl-search {
     width: 100%;

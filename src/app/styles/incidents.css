@@ -136,8 +136,12 @@
   justify-content: flex-end;
   gap: 6px;
 }
+/* The title keeps 220px. A narrower page, such as one beside the docked
+   assistant, scrolls the table sideways instead of covering the title.
+   220px still fits a 1280px window with the assistant closed. */
 .g-inc {
-  grid-template-columns: minmax(0, 1fr) 100px 130px 150px 130px 150px 100px;
+  grid-template-columns: minmax(220px, 1fr) 100px 130px 150px 130px 150px 100px;
+  min-width: min-content;
 }
 .inc-row {
   min-height: 60px;
@@ -665,9 +669,6 @@
   }
   .inc-footer-note {
     display: none;
-  }
-  .g-inc {
-    min-width: 1100px;
   }
   .g-ia {
     min-width: 640px;

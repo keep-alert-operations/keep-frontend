@@ -19,8 +19,12 @@
   width: auto;
   padding: 0 8px;
 }
+/* The name keeps 170px. A narrower page, such as one beside the docked
+   assistant, scrolls the table sideways instead of covering the name.
+   170px still fits a 1280px window with the assistant closed. */
 .g-mw {
-  grid-template-columns: minmax(0, 1fr) 110px 90px 190px 190px 150px 110px;
+  grid-template-columns: minmax(170px, 1fr) 110px 90px 190px 190px 150px 110px;
+  min-width: min-content;
 }
 .ph {
   display: inline-flex;
@@ -332,9 +336,6 @@
   .mw-form,
   .mw-side {
     overflow: visible;
-  }
-  .g-mw {
-    min-width: 960px;
   }
   .mw-search {
     width: 100%;

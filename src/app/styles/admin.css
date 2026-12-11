@@ -136,8 +136,12 @@
 }
 
 /* S16 Operators */
+/* The name keeps 180px. A narrower page, such as one beside the docked
+   assistant, scrolls the table sideways instead of covering the name.
+   180px still fits a 1280px window with the assistant closed. */
 .g-op {
-  grid-template-columns: minmax(0, 1fr) 130px 160px 170px 240px 80px;
+  grid-template-columns: minmax(180px, 1fr) 130px 160px 170px 240px 80px;
+  min-width: min-content;
 }
 .adm-op-row {
   min-height: 56px;
@@ -228,8 +232,12 @@
 }
 
 /* S18 Permissions */
+/* The name keeps 130px. A narrower page, such as one beside the docked
+   assistant, scrolls the table sideways instead of covering the name.
+   130px still fits a 1280px window with the assistant closed. */
 .g-pm {
-  grid-template-columns: minmax(0, 1fr) 90px 170px 190px 90px;
+  grid-template-columns: minmax(130px, 1fr) 90px 170px 190px 90px;
+  min-width: min-content;
 }
 .r-pend,
 .r-pend:hover {
@@ -473,7 +481,6 @@ select.adm-role {
   .adm-table-scroll {
     overflow-x: auto;
   }
-  .g-op,
   .g-pm,
   .g-au {
     min-width: 860px;
