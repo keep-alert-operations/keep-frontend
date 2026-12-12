@@ -792,6 +792,127 @@ test("the composer sends, counts and waits for the running turn", async ({
 });
 
 /**
+ * Requirements: REV-79; assistant 2; verification Keep assistant 28. Up and
+ * Down in the composer walk the messages sent in the open chat, newest first,
+ * and bring back the draft after the newest. A draft is crossed by the caret
+ * before Up recalls; an unedited recalled message moves on at once; a
+ * recalled message is sent as a new message. A new chat has nothing to
+ * recall.
+ */
+test("Up and Down recall the messages sent in the chat", async ({ page }) => {
+  const first = "Take the critical alerts nobody owns";
+  const second = "And the refund one\nassign it to me too";
+  const recorded = await setup(page, {
+    chats: () => [
+      {
+        id: chatId,
+        title: "Critical alerts nobody owns",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        applied_items: 0,
+        pending_proposals: 0,
+      },
+    ],
+    chat: (id) =>
+      id === chatId
+        ? {
+            id,
+            title: "Critical alerts nobody owns",
+            created_at: "2026-12-07T09:00:00Z",
+            updated_at: "2026-12-07T09:00:00Z",
+            messages: [
+              userMessage("m1", first),
+              answer("m2", [paragraph("I found 4 critical alerts.")]),
+              userMessage("m3", second),
+              answer("m4", [paragraph("Omer owns it already.")]),
+            ],
+            proposals: [],
+          }
+        : undefined,
+    turn: (body, index) => ({
+      stream: sse(
+        ["turn", { user_message: userMessage(`u${index}`, String(body.text)) }],
+        ["message", { message: answer(`a${index}`, [paragraph("Answer.")]) }],
+        ["done", {}],
+      ),
+    }),
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  const box = composer(page);
+  const caretAt = () =>
+    box.evaluate((node: HTMLTextAreaElement) => node.selectionStart);
+
+  // A new chat has nothing to recall.
+  await expect(box).toBeFocused();
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("");
+
+  await panel(page)
+    .getByRole("button", { name: "Your chats from the last 30 days" })
+    .click();
+  await panel(page)
+    .getByRole("list", { name: "Your chats" })
+    .getByRole("button", { name: /Critical alerts nobody owns/ })
+    .click();
+  await expect(panel(page).getByText("Omer owns it already.")).toBeVisible();
+
+  // The caret crosses a typed draft first; then Up recalls, newest first.
+  await box.fill("half typed");
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("half typed");
+  expect(await caretAt()).toBe(0);
+  await box.press("Shift+ArrowUp");
+  await expect(box).toHaveValue("half typed");
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue(second);
+  expect(await caretAt()).toBe(second.length);
+  // An unedited recalled message moves on although it has two lines.
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue(first);
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue(first);
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue(second);
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("half typed");
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("half typed");
+
+  // In a draft of two lines Up moves to the first line, then to its start.
+  await box.fill("line one\nline two");
+  await box.press("ArrowUp");
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("line one\nline two");
+  expect(await caretAt()).toBe(0);
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue(second);
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("line one\nline two");
+
+  // A recalled message is a draft: edited and sent as a new message.
+  await box.fill("");
+  await box.press("ArrowUp");
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue(first);
+  await box.pressSequentially(" again");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await expect.poll(() => recorded.messages.length).toBe(1);
+  expect(recorded.messages[0].body.text).toBe(`${first} again`);
+  await expect(panel(page).getByText("Answer.")).toBeVisible();
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue(`${first} again`);
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue(second);
+
+  await panel(page).getByRole("button", { name: "New chat" }).click();
+  await box.fill("");
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("");
+});
+
+/**
  * Requirements: REV-79; assistant 10; verification Keep assistant 13. A model
  * that can't be reached ends the turn with a readable error; the user's
  * message is kept and Try again sends it again as a new message.
