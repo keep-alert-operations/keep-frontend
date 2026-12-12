@@ -268,6 +268,12 @@ export async function createChat(
   ).data;
 }
 export type ProposalOperation = "approve" | "cancel" | "prepare-again" | "undo";
+export const proposalPath = (
+  tenantId: string,
+  proposalId: string,
+  operation: ProposalOperation,
+) =>
+  `${base(tenantId)}/proposals/${encodeURIComponent(proposalId)}/${operation}`;
 export type ProposalAnswer =
   | Proposal
   | {
@@ -291,7 +297,7 @@ export async function proposalCommand(
   selectedAlertIds?: string[],
 ): Promise<Envelope<ProposalAnswer>> {
   return request<ProposalAnswer>(
-    `${base(tenantId)}/proposals/${encodeURIComponent(proposalId)}/${operation}`,
+    proposalPath(tenantId, proposalId, operation),
     {
       method: "POST",
       csrf,

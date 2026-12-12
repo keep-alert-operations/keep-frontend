@@ -27,7 +27,7 @@ import {
   type SortItem,
 } from "@/lib/preset-choices";
 import type { Scope } from "./workspace";
-import type { ChangedField } from "./assistant/context";
+import { useApprovedRows, type ChangedField } from "./assistant/context";
 import {
   DismissalValue,
   DismissDialog,
@@ -415,11 +415,12 @@ const dots = (
  * the ⋯ menu holds assignment and resolution (REV-43). In grouped results
  * (REV-44) `hide` drops the grouped field's column and `label` names the group.
  * Status and owner cells carry `data-field`; `changed` marks the ones the
- * assistant changed with the user's approval just now (REV-79).
+ * assistant changed with the user's approval just now (REV-79). A row search
+ * returns from before such a change shows the approved values instead.
  */
 export function AlertTable({
   scope,
-  rows,
+  rows: searched,
   selection,
   onSelectionChange,
   onRowCommand,
@@ -454,6 +455,8 @@ export function AlertTable({
   selectAllLabel?: string;
   changed?: (id: string, field: ChangedField) => boolean;
 }) {
+  // Selection and row commands take the approved revision too.
+  const rows = useApprovedRows(searched);
   const latest = useRef({ rows, onSelectionChange });
   latest.current = { rows, onSelectionChange };
   const drag = useRef<{

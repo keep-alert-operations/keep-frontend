@@ -5,6 +5,14 @@ import {
   LIVE_QUIET_MS,
 } from "../src/lib/live-coalescer";
 import { liveStream } from "../src/lib/live-stream";
+import {
+  assignProposal,
+  chatId,
+  composer,
+  decided,
+  panel,
+  proposalTurn,
+} from "./assistant-fixtures";
 
 const tenant = "00000000-0000-4000-8000-000000000001";
 const row = {
@@ -29,9 +37,13 @@ const state = (page: Page) =>
     return { polls: value.polls, aborts: value.aborts };
   });
 
-async function workspace(page: Page, { editor = false } = {}) {
+async function workspace(
+  page: Page,
+  { editor = false, assistant = false } = {},
+) {
   let feedReads = 0,
-    commands = 0;
+    commands = 0,
+    approvals = 0;
   await page.clock.install();
   await page.addInitScript(() => {
     const original = window.fetch;
@@ -122,13 +134,63 @@ async function workspace(page: Page, { editor = false } = {}) {
       },
     });
   });
+  if (assistant) {
+    // One card that takes one alert; its approval applies.
+    const proposal = assignProposal(1);
+    await page.route("**/api/tenants/*/assistant/**", (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname.replace(
+        /^.*\/assistant/,
+        "",
+      );
+      if (path === "/status")
+        return route.fulfill({
+          json: {
+            data: { enabled: true, provider: "anthropic", can_change: true },
+          },
+        });
+      if (path === "/chats" && request.method() === "GET")
+        return route.fulfill({ json: { data: [], meta: {} } });
+      if (path === "/chats")
+        return route.fulfill({
+          status: 201,
+          json: {
+            data: {
+              id: chatId,
+              title: "New chat",
+              created_at: "2026-12-07T09:00:00Z",
+              updated_at: "2026-12-07T09:00:00Z",
+            },
+          },
+        });
+      if (path.endsWith("/messages"))
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body: proposalTurn("Take it", proposal),
+        });
+      if (path.endsWith("/approve")) {
+        approvals++;
+        return route.fulfill({
+          json: { data: decided(proposal, "applied"), meta: {} },
+        });
+      }
+      return route.fulfill({
+        status: 404,
+        json: { error: { code: "not_found", message: "Not found" } },
+      });
+    });
+  }
   await page.goto(`/tenants/${tenant}/alerts`);
   await expect(
     page.locator('[data-live-status="Live hints connected"]'),
   ).toBeAttached();
   await expect.poll(() => feedReads).toBeGreaterThan(0);
   await page.clock.runFor(500);
-  return { feedReads: () => feedReads, commands: () => commands };
+  return {
+    feedReads: () => feedReads,
+    commands: () => commands,
+    approvals: () => approvals,
+  };
 }
 
 const emit = (page: Page, generation: number) =>
@@ -220,6 +282,32 @@ test("the projection hint after the user's own command refreshes within 250 ms",
   await page.clock.runFor(LIVE_EXPEDITED_MS + 50);
   // The ordinary window would still be waiting until 500 ms.
   expect(LIVE_EXPEDITED_MS + 50).toBeLessThan(LIVE_QUIET_MS);
+  await expect.poll(h.feedReads).toBe(reloaded + 1);
+});
+
+/**
+ * Requirements: REV-79, REV-80; assistant 6. An assistant approval counts as
+ * the user's own command: the projection hint that follows it refreshes the
+ * Feed within 250 ms, as after the list's own commands.
+ */
+test("the projection hint after an assistant approval refreshes within 250 ms", async ({
+  page,
+}) => {
+  test.slow(); // Each settled count waits for real time.
+  const h = await workspace(page, { editor: true, assistant: true });
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await composer(page).fill("Take it");
+  await composer(page).press("Enter");
+  const approve = panel(page).getByRole("button", { name: "Approve 1 change" });
+  await expect(approve).toBeVisible();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await quiet(page, h.feedReads);
+  await approve.click();
+  await expect.poll(h.approvals).toBe(1);
+  // The feed reloads at once, but search has not applied the change yet.
+  const reloaded = await settled(h.feedReads);
+  await emit(page, 2);
+  await page.clock.runFor(LIVE_EXPEDITED_MS + 50);
   await expect.poll(h.feedReads).toBe(reloaded + 1);
 });
 

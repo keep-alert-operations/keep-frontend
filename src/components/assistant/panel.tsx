@@ -13,6 +13,7 @@ import {
   createChat,
   listChats,
   proposalCommand,
+  proposalPath,
   readChat,
   sendMessage,
   type AnswerAction,
@@ -24,6 +25,7 @@ import {
   type ScreenContext,
   type Step,
 } from "@/lib/assistant";
+import { announceCommand } from "@/lib/hooks";
 import { Icon } from "../icons";
 import { ErrorNotice } from "../ui";
 import type { AssistantController, Revisions } from "./context";
@@ -767,6 +769,12 @@ export function AssistantPanel({
     }
     setCardBusy((value) => ({ ...value, [proposal.id]: operation }));
     setCardErrors((value) => ({ ...value, [proposal.id]: undefined }));
+    // Like the list's own commands, an approval that ran (or may have) makes
+    // the next live refresh come quickly, so search's view follows it at once.
+    const ran = () => {
+      if (operation === "approve")
+        announceCommand(proposalPath(tenantId, proposal.id, operation));
+    };
     try {
       const { data, meta } = await proposalCommand(
         tenantId,
@@ -777,6 +785,7 @@ export function AssistantPanel({
         edits,
         selectedIds.current,
       );
+      ran();
       actionIds.current.delete(idKey);
       // An undo still runs after the user switched tenant.
       if (!alive.current && operation !== "undo") return;
@@ -798,7 +807,8 @@ export function AssistantPanel({
           controller.approved(data, (meta?.alert_revisions ?? {}) as Revisions);
       }
     } catch (failure) {
-      if (!outcomeUnknown(failure)) actionIds.current.delete(idKey);
+      if (outcomeUnknown(failure)) ran();
+      else actionIds.current.delete(idKey);
       if (!alive.current) return;
       setCardErrors((value) => ({ ...value, [proposal.id]: failure }));
       if (

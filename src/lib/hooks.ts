@@ -119,7 +119,11 @@ export function onOwnCommand(listener: (path: string) => void) {
   ownCommandListeners.add(listener);
   return () => void ownCommandListeners.delete(listener);
 }
-function announceCommand(path: string) {
+/**
+ * Tells the listeners a command of this tab committed or may have committed.
+ * `useCommand` does it for its own requests; other senders call it themselves.
+ */
+export function announceCommand(path: string) {
   for (const listener of ownCommandListeners) listener(path);
 }
 export function useCommand(csrf: string, onDenied: () => void) {
