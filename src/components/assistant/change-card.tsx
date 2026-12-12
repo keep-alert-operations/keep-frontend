@@ -650,53 +650,11 @@ export function ChangeCard({
     if (!active || active === document.body) card.current?.focus();
   }, [state]);
   // Keep cancelled it while it waited (REV-81): the user wrote again, or a
-  // newer card replaced it, since a chat has one card waiting. One line, no
-  // preview and no Approve, so only the newer card can be approved. Prepare it
-  // again brings it back, for example after the turn that cancelled it failed.
+  // newer card replaced it, since a chat has one card waiting. It keeps its
+  // preview, like a card cancelled with its button, but has no Approve, so
+  // only the newer card can be approved. Prepare it again brings it back, for
+  // example after the turn that cancelled it failed.
   const reason = state === "cancelled" ? proposal.cancelled_by : undefined;
-  if (reason)
-    return (
-      <section
-        ref={card}
-        tabIndex={-1}
-        className="cc cc-line"
-        aria-labelledby={titleId}
-        data-proposal-state={state}
-      >
-        <div className="cc-h">
-          <span className="cc-ico" aria-hidden="true">
-            <ProposalIcon name={proposal.icon} />
-          </span>
-          <h3 id={titleId}>{proposal.title}</h3>
-          <span className={`ai-chip ${tone}`}>{chip}</span>
-        </div>
-        <div className="cc-f cc-f-row">
-          <p>
-            {reason === "newer_change"
-              ? "Replaced by a newer change · nothing changed."
-              : "Cancelled because you wrote again · nothing changed."}
-          </p>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={Boolean(busy)}
-            onClick={() => onCommand("prepare-again")}
-          >
-            Prepare it again
-          </button>
-        </div>
-        {/* An Approve that lost the race with the message says only what the
-            line already says, so just a failed Prepare it again shows. */}
-        {Boolean(error) &&
-          !(
-            error instanceof ApiError && error.code === "proposal_not_pending"
-          ) && (
-            <div className="cc-f">
-              <ErrorNotice error={error} />
-            </div>
-          )}
-      </section>
-    );
   return (
     <>
       <section
@@ -871,6 +829,34 @@ export function ChangeCard({
             <ErrorNotice error={error} />
           </div>
         )}
+        {reason && (
+          <div className="cc-f cc-f-row">
+            <p>
+              {reason === "newer_change"
+                ? "Replaced by a newer change · nothing changed."
+                : "Cancelled because you wrote again · nothing changed."}
+            </p>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={Boolean(busy)}
+              onClick={() => onCommand("prepare-again")}
+            >
+              Prepare it again
+            </button>
+          </div>
+        )}
+        {/* An Approve that lost the race with the message says only what the
+            footer already says, so just a failed Prepare it again shows. */}
+        {reason &&
+          Boolean(error) &&
+          !(
+            error instanceof ApiError && error.code === "proposal_not_pending"
+          ) && (
+            <div className="cc-f">
+              <ErrorNotice error={error} />
+            </div>
+          )}
       </section>
       {state === "applied" && (
         <div className="ai-rcpt" role="status">
@@ -896,7 +882,7 @@ export function ChangeCard({
           </div>
         </div>
       )}
-      {state === "cancelled" && (
+      {state === "cancelled" && !reason && (
         <p className="ai-note">Cancelled · nothing changed.</p>
       )}
       {state === "expired" && (

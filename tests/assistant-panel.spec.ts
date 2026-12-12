@@ -318,7 +318,7 @@ test("history lists chats and reopens one with its final cards", async ({
 /**
  * Requirements: REV-81; assistant 5, 6; verification Keep assistant 26, 27.
  * A card's reply action sends a new message; once it is stored the old card
- * shrinks to one line without Approve, only the new card can be approved,
+ * keeps its preview without Approve, only the new card can be approved,
  * and Prepare it again brings the old change back, replacing the card that
  * waited (a chat has one card waiting).
  */
@@ -387,7 +387,7 @@ test("a new message cancels the waiting card and only the new one can be approve
   await expect(old).toContainText(
     "Cancelled because you wrote again · nothing changed.",
   );
-  await expect(old).not.toContainText("Owner"); // no preview rows
+  await expect(old).toContainText("Owner"); // the preview rows stay
   await expect(old.getByRole("button")).toHaveText(["Prepare it again"]);
   await expect(cards.nth(1)).toHaveAttribute("data-proposal-state", "pending");
   await expect(
@@ -401,12 +401,13 @@ test("a new message cancels the waiting card and only the new one can be approve
   await old.getByRole("button", { name: "Prepare it again" }).click();
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(2)).toHaveAttribute("data-proposal-state", "pending");
-  // The new card replaced the one that waited: one line, no Approve.
+  // The new card replaced the one that waited: its preview, no Approve.
   const replaced = cards.nth(1);
   await expect(replaced).toHaveAttribute("data-proposal-state", "cancelled");
   await expect(replaced).toContainText(
     "Replaced by a newer change · nothing changed.",
   );
+  await expect(replaced).toContainText("Owner");
   await expect(replaced.getByRole("button")).toHaveText(["Prepare it again"]);
   await expect(
     panel(page).getByRole("button", { name: /^Approve/ }),
@@ -482,7 +483,7 @@ const gate = () => {
  * Requirements: REV-81; assistant 5, 6; verification Keep assistant 27.
  * Prepare it again pressed while a turn runs: the turn's card arrives last
  * and its `proposal` event names the card Prepare it again stored, which then
- * shrinks to one line; only the turn's card can be approved.
+ * shows as replaced; only the turn's card can be approved.
  */
 test("a turn's card replaces the card prepared again while it ran", async ({
   page,
@@ -560,10 +561,11 @@ test("a replaced card stays replaced when its answer arrives after the event", a
 
 /**
  * Requirements: REV-81; assistant 5, 9; verification Keep assistant 26.
- * Reopening a chat shows a card cancelled by a later message as one line,
- * and a card cancelled with its button in full.
+ * Reopening a chat shows a card cancelled by a later message, or replaced by
+ * a newer change, with its preview, its reason and Prepare it again, and a
+ * card cancelled with its button in full with its usual note.
  */
-test("a reopened chat shows the card a later message cancelled as one line", async ({
+test("a reopened chat shows the card a later message cancelled with its preview", async ({
   page,
 }) => {
   const byMessage = {
@@ -628,12 +630,16 @@ test("a reopened chat shows the card a later message cancelled as one line", asy
   await expect(cards.nth(0)).toContainText(
     "Cancelled because you wrote again · nothing changed.",
   );
-  await expect(cards.nth(0)).not.toContainText("Owner");
+  await expect(cards.nth(0)).toContainText("Owner");
+  await expect(cards.nth(0).getByRole("button")).toHaveText([
+    "Prepare it again",
+  ]);
   await expect(cards.nth(1)).toContainText("Owner");
+  await expect(cards.nth(1).getByRole("button")).toHaveCount(0);
   await expect(cards.nth(2)).toContainText(
     "Replaced by a newer change · nothing changed.",
   );
-  await expect(cards.nth(2)).not.toContainText("Owner");
+  await expect(cards.nth(2)).toContainText("Owner");
   await expect(cards.nth(2).getByRole("button")).toHaveText([
     "Prepare it again",
   ]);
