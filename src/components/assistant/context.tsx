@@ -16,12 +16,13 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { Session, Tenant } from "@/lib/api";
+import type { RecordData, Session, Tenant } from "@/lib/api";
 import {
   readStatus,
   type AssistantStatus,
   type ContextSection,
   type FeedView,
+  type Person,
   type Proposal,
   type ScreenContext,
 } from "@/lib/assistant";
@@ -55,6 +56,19 @@ interface Reports {
 }
 /** Alert IDs with their current revision. */
 export type Revisions = Record<string, string>;
+/** The row fields an approved change set on one alert, and its revision after it. */
+export interface ApprovedAlert {
+  revision: bigint;
+  values: Partial<
+    Record<
+      "status" | "display_status" | "assignee_id" | "assignee_display_name",
+      string | null
+    >
+  >;
+  /** When it is dropped at the next approval. */
+  until: number;
+}
+export type ApprovedAlerts = ReadonlyMap<string, ApprovedAlert>;
 export interface AssistantView {
   /** The panel is docked on the right and the page is narrower. */
   docked: boolean;
@@ -64,10 +78,88 @@ export interface AssistantView {
   approvals: number;
   /** The selected alerts' revisions right after the last approval. */
   revisions: Revisions;
+  /** What recent approvals set on alerts, for rows search hasn't caught up on. */
+  approvedAlerts: ApprovedAlerts;
 }
 
 const NONE: string[] = [];
 const NO_REVISIONS: Revisions = {};
+const NO_APPROVED: ApprovedAlerts = new Map();
+/** As long as a highlight: search catches up within seconds. */
+const APPROVED_MS = 5 * 60 * 1000;
+
+const whole = (value: unknown) =>
+  typeof value === "string" && /^\d+$/.test(value) ? BigInt(value) : undefined;
+
+/**
+ * The status and owner each applied alert item set, from the card's rows,
+ * with the alert's revision after the change. Without a revision there is no
+ * telling a stale row from a newer one, so the item is left out.
+ */
+function approvedValues(
+  proposal: Proposal,
+  revisions: Revisions,
+  until: number,
+) {
+  const found = new Map<string, ApprovedAlert>();
+  for (const item of proposal.items) {
+    const id = item.target.id;
+    const revision = id ? whole(revisions[id]) : undefined;
+    if (
+      item.result?.outcome !== "applied" ||
+      item.target.type !== "alert" ||
+      !id ||
+      revision === undefined
+    )
+      continue;
+    const values: ApprovedAlert["values"] = {};
+    for (const row of item.fields) {
+      if (row.unchanged || row.old === undefined) continue;
+      if (row.kind === "status" && typeof row.new === "string") {
+        values.display_status = row.new;
+        values.status = row.new === "resolved" ? "resolved" : "firing";
+      }
+      if (row.kind === "person") {
+        const person = row.new as Person | null | undefined;
+        if (person === null) {
+          values.assignee_id = null;
+          values.assignee_display_name = null;
+        } else if (typeof person?.id === "string") {
+          values.assignee_id = person.id;
+          values.assignee_display_name = person.name;
+        }
+      }
+    }
+    if (Object.keys(values).length) found.set(id, { revision, values, until });
+  }
+  return found;
+}
+
+/**
+ * Rows with what recent approvals set (REV-79; assistant 6). Search trails a
+ * change by seconds, so a row it still returns at an older revision shows the
+ * approved status, owner and revision; a row at that revision or newer is
+ * search's own.
+ */
+export function withApproved(rows: RecordData[], approved: ApprovedAlerts) {
+  if (!approved.size) return rows;
+  let changed = false;
+  const next = rows.map((row) => {
+    const found = approved.get(row.id);
+    const seen = whole(row.revision);
+    if (!found || seen === undefined || seen >= found.revision) return row;
+    changed = true;
+    return { ...row, ...found.values, revision: String(found.revision) };
+  });
+  return changed ? next : rows;
+}
+export function useApprovedRows(rows: RecordData[]) {
+  const { approvedAlerts } = useAssistantView();
+  return useMemo(
+    () => withApproved(rows, approvedAlerts),
+    [rows, approvedAlerts],
+  );
+}
 
 const ReportsContext = createContext<Reports>({
   reportTitle: () => {},
@@ -79,6 +171,7 @@ const ViewContext = createContext<AssistantView>({
   docked: false,
   approvals: 0,
   revisions: NO_REVISIONS,
+  approvedAlerts: NO_APPROVED,
 });
 
 export function useAssistantReports() {
@@ -272,6 +365,7 @@ export function useAssistantController({
   const [highlights, setHighlights] = useState<Highlights>();
   const [approvals, setApprovals] = useState(0);
   const [revisions, setRevisions] = useState(NO_REVISIONS);
+  const [approvedAlerts, setApprovedAlerts] = useState(NO_APPROVED);
   const [selection, setSelection] = useState(NONE);
   const [startWithHistory, setStartWithHistory] = useState(false);
 
@@ -285,6 +379,7 @@ export function useAssistantController({
     setFeedRequest(undefined);
     setApprovals(0);
     setRevisions(NO_REVISIONS);
+    setApprovedAlerts(NO_APPROVED);
     setSelection(NONE);
     setStartWithHistory(seenTenant !== undefined && tenantId !== undefined);
   }
@@ -403,6 +498,17 @@ export function useAssistantController({
       cells.size ? { cells, until: Date.now() + 5 * 60 * 1000 } : undefined,
     );
     setRevisions(next);
+    // The newest approval wins for an alert; older ones stay until they expire.
+    const now = Date.now();
+    const found = approvedValues(proposal, next, now + APPROVED_MS);
+    setApprovedAlerts((previous) => {
+      if (!found.size && !previous.size) return previous;
+      const kept = new Map(
+        [...previous].filter(([, value]) => value.until > now),
+      );
+      for (const [id, value] of found) kept.set(id, value);
+      return kept;
+    });
     setApprovals((value) => value + 1);
   }, []);
 
@@ -434,8 +540,17 @@ export function useAssistantController({
       highlights,
       approvals,
       revisions,
+      approvedAlerts,
     }),
-    [docked, feedRequest, tenantId, highlights, approvals, revisions],
+    [
+      docked,
+      feedRequest,
+      tenantId,
+      highlights,
+      approvals,
+      revisions,
+      approvedAlerts,
+    ],
   );
   const screen = useMemo(
     () => describeScreen(section, id, title, feed, selection),

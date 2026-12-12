@@ -687,6 +687,127 @@ for (const [where, path] of Object.entries(lists)) {
 }
 
 /**
+ * Resolves alerts 1 to 4; the fourth changed before approval, so three apply.
+ * The index stays where it was until a test catches it up.
+ */
+function resolving() {
+  const held: { state?: World } = {};
+  const proposal = assignProposal(4, {
+    title: "Resolve 4 alerts",
+    icon: "resolve",
+    items: [1, 2, 3, 4].map((n, index) => ({
+      index,
+      kind: "alert.resolve",
+      target: {
+        type: "alert",
+        id: idOf(n),
+        title: named(n),
+        severity: "critical",
+      },
+      fields: [
+        { label: "Status", kind: "status", old: "firing", new: "resolved" },
+      ],
+    })),
+  });
+  const options: Options = {
+    turn: (body) => ({
+      stream: sse(
+        ["turn", { user_message: stored("m1", body) }],
+        ["message", { message: answer("m2", [paragraph("Here it is.")]) }],
+        ["proposal", { proposal }],
+        ["done", {}],
+      ),
+    }),
+    command: (operation) => {
+      if (operation !== "approve") return undefined;
+      const state = held.state!;
+      state.committed += 3;
+      state.recorded.alerts = state.recorded.alerts.map((row, index) =>
+        index < 3
+          ? {
+              ...row,
+              status: "resolved",
+              display_status: "resolved",
+              revision: "10",
+            }
+          : row,
+      );
+      return {
+        json: decided(proposal, "partial"),
+        meta: {
+          alert_revisions: Object.fromEntries(
+            [1, 2, 3, 4].map((n) => [idOf(n), n < 4 ? "10" : "9"]),
+          ),
+        },
+      };
+    },
+  };
+  return { held, options };
+}
+const statusOf = (page: Page, n: number) =>
+  page.locator(`[data-alert-id="${idOf(n)}"] [data-field="status"]`);
+const ownerOf = (page: Page, n: number) =>
+  page.locator(`[data-alert-id="${idOf(n)}"] [data-field="owner"]`);
+
+for (const [where, path] of Object.entries(lists)) {
+  /**
+   * Requirements: REV-79, REV-80; assistant 6. The rows an approval changed
+   * show the approved status as soon as the card says it applied, while the
+   * index still answers from before the change; an item that wasn't applied
+   * keeps its row. Once the index holds a later change, that change shows.
+   */
+  test(`${where}: approved values show before the index catches up`, async ({
+    page,
+  }) => {
+    const { held, options } = resolving();
+    const state = (held.state = await world(page, options));
+    await page.goto(path);
+    await openPanel(page);
+    await ask(page, "Resolve the first four");
+    await card(page).getByRole("button", { name: "Approve 4 changes" }).click();
+    await expect(card(page)).toHaveAttribute("data-proposal-state", "partial");
+    for (const n of [1, 2, 3])
+      await expect(statusOf(page, n)).toHaveText("Resolved");
+    await expect(statusOf(page, 4)).toHaveText("Firing");
+    await expect(statusOf(page, 5)).toHaveText("Firing");
+    expect(state.searchable).toBeLessThan(state.committed);
+
+    // A source reopens the first alert, and the index catches up with it.
+    state.committed += 1;
+    state.recorded.alerts = state.recorded.alerts.map((row) =>
+      row.id === idOf(1)
+        ? { ...row, status: "firing", display_status: "firing", revision: "11" }
+        : row,
+    );
+    state.catchUp();
+    await expect(statusOf(page, 1)).toHaveText("Firing", { timeout: 15000 });
+    for (const n of [2, 3])
+      await expect(statusOf(page, n)).toHaveText("Resolved");
+  });
+}
+
+/**
+ * Requirements: REV-79, REV-80; assistant 6. An approved assignment shows its
+ * owner and the acknowledged status before the index holds it.
+ */
+test("an approved owner shows before the index catches up", async ({
+  page,
+}) => {
+  const { held, options } = changes(mine);
+  const state = (held.state = await world(page, options));
+  await page.goto(lists.Feed);
+  await openPanel(page);
+  await ask(page, "Assign the first four to me");
+  await approve(page);
+  for (const n of [1, 2, 3, 4]) {
+    await expect(ownerOf(page, n)).toHaveText(`${me} (you)`);
+    await expect(statusOf(page, n)).toHaveText("Acknowledged");
+  }
+  await expect(ownerOf(page, 5)).toHaveText("Unassigned");
+  expect(state.searchable).toBeLessThan(state.committed);
+});
+
+/**
  * Requirements: REV-80; assistant 5, 6; verification Keep assistant 23. An
  * alert the card changed that is ticked only after the approval, while its row
  * is still the old one, goes with its new revision.
