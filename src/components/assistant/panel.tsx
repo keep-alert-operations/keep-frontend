@@ -921,6 +921,13 @@ export function AssistantPanel({
   }
 
   const handlers = { onAction, busy: Boolean(turn) };
+  const answeredHandlers = { ...handlers, answered: true };
+  // Answers before the newest user message have been answered, so they keep
+  // no replies; a turn not stored yet follows every message in the log.
+  const asked =
+    turn && !turn.stored
+      ? messages.length
+      : messages.findLastIndex((item) => item.role === "user");
   const viewer = !canChange;
   const empty =
     !messages.length && !turn && !notices.length && !opening && !openError;
@@ -1220,7 +1227,7 @@ export function AssistantPanel({
             </>
           )}
           {noticesAfter("")}
-          {messages.map((item) => (
+          {messages.map((item, index) => (
             <Fragment key={item.id}>
               {item.role === "user" ? (
                 <Mine text={item.text} selected={item.selected_alerts} />
@@ -1230,7 +1237,7 @@ export function AssistantPanel({
                   <Blocks
                     blocks={item.blocks ?? []}
                     links={links}
-                    handlers={handlers}
+                    handlers={index < asked ? answeredHandlers : handlers}
                   />
                 </div>
               )}
