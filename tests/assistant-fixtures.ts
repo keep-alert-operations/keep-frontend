@@ -213,6 +213,8 @@ export interface CommandAnswer {
   status?: number;
   json: unknown;
   meta?: Row;
+  /** Holds the answer until the promise settles. */
+  wait?: Promise<unknown>;
 }
 export interface Options {
   role?: string;
@@ -363,6 +365,7 @@ export async function setup(page: Page, options: Options = {}) {
               error: { code: "proposal_not_pending", message: "Not pending" },
             },
           });
+        if (reply.wait) await reply.wait.catch(() => undefined);
         return route.fulfill({
           status: reply.status ?? 200,
           json:

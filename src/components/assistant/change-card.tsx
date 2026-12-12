@@ -649,10 +649,12 @@ export function ChangeCard({
     const active = document.activeElement;
     if (!active || active === document.body) card.current?.focus();
   }, [state]);
-  // The user wrote again while it waited (REV-81): one line, no preview and no
-  // Approve, so only the newer card can be approved. Prepare it again brings
-  // it back, for example after the turn that cancelled it failed.
-  if (state === "cancelled" && proposal.cancelled_by_message)
+  // Keep cancelled it while it waited (REV-81): the user wrote again, or a
+  // newer card replaced it, since a chat has one card waiting. One line, no
+  // preview and no Approve, so only the newer card can be approved. Prepare it
+  // again brings it back, for example after the turn that cancelled it failed.
+  const reason = state === "cancelled" ? proposal.cancelled_by : undefined;
+  if (reason)
     return (
       <section
         ref={card}
@@ -669,7 +671,11 @@ export function ChangeCard({
           <span className={`ai-chip ${tone}`}>{chip}</span>
         </div>
         <div className="cc-f cc-f-row">
-          <p>Cancelled because you wrote again · nothing changed.</p>
+          <p>
+            {reason === "newer_change"
+              ? "Replaced by a newer change · nothing changed."
+              : "Cancelled because you wrote again · nothing changed."}
+          </p>
           <button
             type="button"
             className="btn btn-sm"

@@ -155,9 +155,14 @@ export interface Proposal {
   actions?: AnswerAction[] | null;
   undo_of?: string | null;
   can_undo: boolean;
-  /** A later message of the user cancelled it while it waited (REV-81). */
-  cancelled_by_message?: boolean;
+  /**
+   * Why Keep cancelled it while it waited (REV-81): a later message of the
+   * user, or a newer change that replaced it (a chat has one card waiting).
+   * Absent when its own Cancel button cancelled it.
+   */
+  cancelled_by?: CancelReason;
 }
+export type CancelReason = "message" | "newer_change";
 export interface ChatSummary {
   id: string;
   title: string;
@@ -264,7 +269,13 @@ export async function createChat(
 }
 export type ProposalOperation = "approve" | "cancel" | "prepare-again" | "undo";
 export type ProposalAnswer =
-  Proposal | { message: Message; proposal: Proposal };
+  | Proposal
+  | {
+      message: Message;
+      proposal: Proposal;
+      /** The waiting proposals the new one replaced (REV-81). */
+      cancelled_proposal_ids?: string[];
+    };
 /**
  * Runs one change card action. `approve` may name the selected alerts; its
  * answer holds their current revisions and those of the card's own alerts in
@@ -303,9 +314,10 @@ export interface TurnHandlers {
   onTurn: (message: Message, cancelled: string[]) => void;
   onStep: (step: Step) => void;
   onMessage: (message: Message) => void;
-  onProposal: (proposal: Proposal) => void;
+  /** `replaced` names the waiting proposals the new one replaced (REV-81). */
+  onProposal: (proposal: Proposal, replaced: string[]) => void;
   /** An oversized proposal arrived as a reference: read the chat instead. */
-  onTruncated: (proposalId: string) => void;
+  onTruncated: (proposalId: string, replaced?: string[]) => void;
   onError: (code: string, message: string) => void;
 }
 
@@ -394,15 +406,13 @@ export async function sendMessage(
         return;
       }
       if (!data || typeof data !== "object") return;
+      const cancelled = Array.isArray(data.cancelled_proposal_ids)
+        ? data.cancelled_proposal_ids.filter(
+            (id): id is string => typeof id === "string",
+          )
+        : [];
       if (event.type === "turn" && data.user_message) {
-        handlers.onTurn(
-          data.user_message as Message,
-          Array.isArray(data.cancelled_proposal_ids)
-            ? data.cancelled_proposal_ids.filter(
-                (id): id is string => typeof id === "string",
-              )
-            : [],
-        );
+        handlers.onTurn(data.user_message as Message, cancelled);
         // Too many cancelled cards to name: read the chat after the turn.
         if (data.cancelled_proposals_truncated === true)
           handlers.onTruncated("");
@@ -412,8 +422,9 @@ export async function sendMessage(
         handlers.onMessage(data.message as Message);
       else if (event.type === "proposal") {
         if (data.truncated && typeof data.proposal_id === "string")
-          handlers.onTruncated(data.proposal_id);
-        else if (data.proposal) handlers.onProposal(data.proposal as Proposal);
+          handlers.onTruncated(data.proposal_id, cancelled);
+        else if (data.proposal)
+          handlers.onProposal(data.proposal as Proposal, cancelled);
       } else if (event.type === "error")
         handlers.onError(
           typeof data.code === "string" ? data.code : "assistant_failed",

@@ -316,10 +316,11 @@ test("history lists chats and reopens one with its final cards", async ({
 });
 
 /**
- * Requirements: REV-81; assistant 5, 6; verification Keep assistant 26. A
- * card's reply action sends a new message; once it is stored the old card
+ * Requirements: REV-81; assistant 5, 6; verification Keep assistant 26, 27.
+ * A card's reply action sends a new message; once it is stored the old card
  * shrinks to one line without Approve, only the new card can be approved,
- * and Prepare it again brings the old change back.
+ * and Prepare it again brings the old change back, replacing the card that
+ * waited (a chat has one card waiting).
  */
 test("a new message cancels the waiting card and only the new one can be approved", async ({
   page,
@@ -364,6 +365,7 @@ test("a new message cancels the waiting card and only the new one can be approve
                 paragraph("I prepared this change again."),
               ]),
               proposal: again,
+              cancelled_proposal_ids: [second.id],
             },
           }
         : undefined,
@@ -399,9 +401,161 @@ test("a new message cancels the waiting card and only the new one can be approve
   await old.getByRole("button", { name: "Prepare it again" }).click();
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(2)).toHaveAttribute("data-proposal-state", "pending");
+  // The new card replaced the one that waited: one line, no Approve.
+  const replaced = cards.nth(1);
+  await expect(replaced).toHaveAttribute("data-proposal-state", "cancelled");
+  await expect(replaced).toContainText(
+    "Replaced by a newer change · nothing changed.",
+  );
+  await expect(replaced.getByRole("button")).toHaveText(["Prepare it again"]);
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveText(["Approve 4 changes"]);
   expect(recorded.commands.map((item) => [item.operation, item.id])).toEqual([
     ["prepare-again", first.id],
   ]);
+});
+
+/** An expired card, a turn held until `streamGate` opens whose card replaces
+ * the card Prepare it again stores, and a Prepare it again answer held until
+ * `answerGate` opens. */
+function replacedWhileTurnRuns(
+  streamGate: Promise<void>,
+  answerGate?: Promise<void>,
+) {
+  const expired = assignProposal(4, {
+    state: "expired",
+    decided_at: "2026-12-07T10:00:00Z",
+  });
+  const again = assignProposal(4, {
+    id: "00000000-0000-4000-8000-00000000p003",
+    message_id: "a2",
+  });
+  const second = assignProposal(1, {
+    id: "00000000-0000-4000-8000-00000000p002",
+    message_id: "a1",
+    title: "Assign 1 alert to you",
+  });
+  return {
+    expired,
+    options: {
+      turn: (body: Record<string, unknown>, index: number) =>
+        index === 0
+          ? { stream: proposalTurn(String(body.text), expired) }
+          : {
+              wait: streamGate,
+              stream: sse(
+                [
+                  "turn",
+                  { user_message: userMessage("u1", String(body.text)) },
+                ],
+                ["message", { message: answer("a1", [paragraph("Updated.")]) }],
+                [
+                  "proposal",
+                  { proposal: second, cancelled_proposal_ids: [again.id] },
+                ],
+                ["done", {}],
+              ),
+            },
+      command: (operation: string, id: string) =>
+        operation === "prepare-again" && id === expired.id
+          ? {
+              wait: answerGate,
+              json: {
+                message: answer("a2", [
+                  paragraph("I prepared this change again."),
+                ]),
+                proposal: again,
+              },
+            }
+          : undefined,
+    },
+  };
+}
+const gate = () => {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+};
+
+/**
+ * Requirements: REV-81; assistant 5, 6; verification Keep assistant 27.
+ * Prepare it again pressed while a turn runs: the turn's card arrives last
+ * and its `proposal` event names the card Prepare it again stored, which then
+ * shrinks to one line; only the turn's card can be approved.
+ */
+test("a turn's card replaces the card prepared again while it ran", async ({
+  page,
+}) => {
+  const stream = gate();
+  const { options } = replacedWhileTurnRuns(stream.promise);
+  await setup(page, options);
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill("Take the critical alerts nobody owns");
+  await composer(page).press("Enter");
+  const cards = panel(page).locator("section.cc");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.nth(0)).toHaveAttribute("data-proposal-state", "expired");
+
+  await composer(page).fill("Only the refund one");
+  await composer(page).press("Enter");
+  // An expired card's button sits just below its section.
+  await panel(page).getByRole("button", { name: "Prepare it again" }).click();
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveText(["Approve 4 changes"]);
+
+  stream.open();
+  await expect(
+    panel(page).getByText("Replaced by a newer change · nothing changed."),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveText(["Approve 1 change"]);
+});
+
+/**
+ * Requirements: REV-81; assistant 5, 6; verification Keep assistant 27. The
+ * turn's `proposal` event names the replaced card before the Prepare it again
+ * answer that stored it arrives: the panel remembers it, so the late answer
+ * shows that card cancelled, never waiting.
+ */
+test("a replaced card stays replaced when its answer arrives after the event", async ({
+  page,
+}) => {
+  const stream = gate();
+  const reply = gate();
+  const { options } = replacedWhileTurnRuns(stream.promise, reply.promise);
+  const recorded = await setup(page, options);
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill("Take the critical alerts nobody owns");
+  await composer(page).press("Enter");
+  const cards = panel(page).locator("section.cc");
+  await expect(cards.nth(0)).toHaveAttribute("data-proposal-state", "expired");
+
+  await composer(page).fill("Only the refund one");
+  await composer(page).press("Enter");
+  // An expired card's button sits just below its section.
+  await panel(page).getByRole("button", { name: "Prepare it again" }).click();
+  await expect.poll(() => recorded.commands.length).toBe(1);
+
+  stream.open();
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveText(["Approve 1 change"]);
+  reply.open();
+  await expect(
+    panel(page).getByText("I prepared this change again."),
+  ).toBeVisible();
+  await expect(cards).toHaveCount(3);
+  await expect(
+    panel(page).getByText("Replaced by a newer change · nothing changed."),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: /^Approve/ }),
+  ).toHaveText(["Approve 1 change"]);
 });
 
 /**
@@ -416,12 +570,19 @@ test("a reopened chat shows the card a later message cancelled as one line", asy
     ...assignProposal(4),
     state: "cancelled",
     decided_at: "2026-12-07T09:05:00Z",
-    cancelled_by_message: true,
+    cancelled_by: "message",
   };
   const byButton = {
     ...assignProposal(1, { id: "p-button", message_id: "m4" }),
     state: "cancelled",
     title: "Assign 1 alert to you",
+  };
+  const byNewer = {
+    ...assignProposal(2, { id: "p-newer", message_id: "m6" }),
+    state: "cancelled",
+    decided_at: "2026-12-07T09:09:00Z",
+    cancelled_by: "newer_change",
+    title: "Assign 2 alerts to you",
   };
   await setup(page, {
     chats: () => [
@@ -446,8 +607,10 @@ test("a reopened chat shows the card a later message cancelled as one line", asy
               answer("m2", [paragraph("I found 4 critical alerts.")]),
               userMessage("m3", "Only the refund one"),
               answer("m4", [paragraph("Here it is.")]),
+              userMessage("m5", "And the two disk alerts"),
+              answer("m6", [paragraph("Ready.")]),
             ],
-            proposals: [byMessage, byButton],
+            proposals: [byMessage, byButton, byNewer],
           }
         : undefined,
   });
@@ -461,12 +624,19 @@ test("a reopened chat shows the card a later message cancelled as one line", asy
     .getByRole("button", { name: /Critical alerts nobody owns/ })
     .click();
   const cards = panel(page).locator("section.cc");
-  await expect(cards).toHaveCount(2);
+  await expect(cards).toHaveCount(3);
   await expect(cards.nth(0)).toContainText(
     "Cancelled because you wrote again · nothing changed.",
   );
   await expect(cards.nth(0)).not.toContainText("Owner");
   await expect(cards.nth(1)).toContainText("Owner");
+  await expect(cards.nth(2)).toContainText(
+    "Replaced by a newer change · nothing changed.",
+  );
+  await expect(cards.nth(2)).not.toContainText("Owner");
+  await expect(cards.nth(2).getByRole("button")).toHaveText([
+    "Prepare it again",
+  ]);
   await expect(
     panel(page).getByText("Cancelled · nothing changed."),
   ).toBeVisible();
