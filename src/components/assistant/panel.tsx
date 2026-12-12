@@ -16,6 +16,7 @@ import {
   readChat,
   sendMessage,
   type AnswerAction,
+  type CancelReason,
   type ChatSummary,
   type Message,
   type Proposal,
@@ -79,6 +80,28 @@ const upsert = <T extends { id: string }>(list: T[], value: T) => {
   next[index] = value;
   return next;
 };
+/** A card Keep cancelled while it waited (REV-81): why, and when. */
+interface Cancelled {
+  by: CancelReason;
+  at: string;
+}
+/** The card as the panel knows it: an older answer or event that still reads
+ * `pending` can't bring back Approve on a card Keep cancelled since. */
+const settle = (proposal: Proposal, known: Map<string, Cancelled>) => {
+  const mark = known.get(proposal.id);
+  if (!mark || proposal.state !== "pending") return proposal;
+  return {
+    ...proposal,
+    state: "cancelled",
+    cancelled_by: proposal.cancelled_by ?? mark.by,
+    decided_at: proposal.decided_at ?? mark.at,
+    can_undo: false,
+  } satisfies Proposal;
+};
+const valid = (ids: unknown): string[] =>
+  Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string")
+    : [];
 const upsertStep = (steps: Step[], step: Step) => {
   if (!step || typeof step.id !== "string") return steps;
   const index = steps.findIndex((item) => item.id === step.id);
@@ -427,6 +450,10 @@ export function AssistantPanel({
   const stopped = useRef(false);
   const createCommand = useRef<string | null>(null);
   const actionIds = useRef(new Map<string, string>());
+  // Cards Keep cancelled, learned from turns, proposal events and Prepare it
+  // again answers (REV-81): applied to every card the panel stores, so an
+  // answer that arrives later or out of order can't show one waiting again.
+  const cancelledRef = useRef(new Map<string, Cancelled>());
   const alive = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -477,6 +504,25 @@ export function AssistantPanel({
     if (view === "history") void loadChats();
   }, [view]);
 
+  /** Remembers the cards Keep cancelled, then stores `list`, `value` upserted,
+   * with every known cancellation applied. */
+  function putProposals(
+    value?: Proposal | Proposal[],
+    cancelled: string[] = [],
+    by: CancelReason = "newer_change",
+    at = new Date().toISOString(),
+  ) {
+    const known = cancelledRef.current;
+    for (const id of cancelled) if (!known.has(id)) known.set(id, { by, at });
+    setProposals((list) => {
+      const next = Array.isArray(value)
+        ? value
+        : value
+          ? upsert(list, value)
+          : list;
+      return next.map((proposal) => settle(proposal, known));
+    });
+  }
   function stopTurn() {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -504,7 +550,7 @@ export function AssistantPanel({
       const chat = await readChat(tenantId, id);
       if (!alive.current || chatRef.current !== id) return;
       setMessages(Array.isArray(chat.messages) ? chat.messages : []);
-      setProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
+      putProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
     } catch {
       /* The log keeps what it showed; the next action rereads. */
     }
@@ -517,7 +563,7 @@ export function AssistantPanel({
       const chat = await readChat(tenantId, id);
       if (!alive.current || chatRef.current !== id) return;
       setMessages(Array.isArray(chat.messages) ? chat.messages : []);
-      setProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
+      putProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
     } catch (failure) {
       if (!alive.current || chatRef.current !== id) return;
       if (failure instanceof ApiError && failure.status === 404) {
@@ -600,11 +646,15 @@ export function AssistantPanel({
         csrf,
         abort.signal,
         {
-          onTurn(message) {
+          onTurn(message, cancelled) {
             if (!current()) return;
             stored = true;
             lastId = message.id;
             setMessages((list) => upsert(list, message));
+            // Writing again cancelled the cards that waited (REV-81): only
+            // the card this message leads to can be approved.
+            if (cancelled.length)
+              putProposals(undefined, cancelled, "message", message.created_at);
             setTurn((value) =>
               value?.key === key ? { ...value, stored: true } : value,
             );
@@ -627,11 +677,14 @@ export function AssistantPanel({
               value?.key === key ? { ...value, answered: true } : value,
             );
           },
-          onProposal(proposal) {
-            if (current()) setProposals((list) => upsert(list, proposal));
+          onProposal(proposal, replaced) {
+            // A chat has one card waiting (REV-81): this one replaced those.
+            if (current()) putProposals(proposal, replaced, "newer_change");
           },
-          onTruncated() {
+          onTruncated(_, replaced) {
             truncated = true;
+            if (current() && replaced?.length)
+              putProposals(undefined, replaced, "newer_change");
           },
           onError(code, message) {
             failed = { code, message, retryText: text };
@@ -729,12 +782,18 @@ export function AssistantPanel({
       if (!alive.current && operation !== "undo") return;
       if (data && "proposal" in data && "message" in data) {
         setMessages((list) => upsert(list, data.message));
-        setProposals((list) => upsert(list, data.proposal));
+        // Prepare it again: the new card replaced the one that waited (REV-81).
+        putProposals(
+          data.proposal,
+          valid(data.cancelled_proposal_ids),
+          "newer_change",
+          data.proposal.created_at,
+        );
         // Pressing Undo is the approval: its change arrives approving and runs
         // at once. This card stays busy until then, so it can't be undone twice.
         if (operation === "undo") await command(data.proposal, "approve");
       } else if (data && "id" in data) {
-        setProposals((list) => upsert(list, data));
+        putProposals(data);
         if (operation === "approve")
           controller.approved(data, (meta?.alert_revisions ?? {}) as Revisions);
       }
