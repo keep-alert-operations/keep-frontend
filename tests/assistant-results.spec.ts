@@ -848,6 +848,108 @@ test("a cancelled Show in Feed leaves the Feed as it was", async ({ page }) => {
 });
 
 /**
+ * Requirements: REV-79; assistant 4, 5. An answer's replies are one list of
+ * equal choices in the model's order, each a severity name led by its mark;
+ * choosing one sends its text, and while that turn runs every reply waits.
+ * Show in Feed sits after the replies, outside their list.
+ */
+test("replies are one list of choices that wait for the running turn", async ({
+  page,
+}) => {
+  let release: () => void = () => {};
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  const replies = ["Critical", "High", "Medium", "Low"];
+  const recorded = await setup(page, {
+    turn: (body, index) => ({
+      wait: index === 1 ? hold : undefined,
+      stream: sse(
+        ["turn", { user_message: userMessage(`u${index}`, String(body.text)) }],
+        [
+          "message",
+          {
+            message: answer(
+              `a${index}`,
+              index === 0
+                ? [
+                    paragraph("What severity should the incident have?"),
+                    {
+                      kind: "actions",
+                      items: replies.map((label) => ({
+                        kind: "reply",
+                        label,
+                        text: label,
+                      })),
+                    },
+                  ]
+                : [
+                    paragraph("Opened it. 2 of its alerts are still firing."),
+                    {
+                      kind: "actions",
+                      items: [
+                        {
+                          kind: "show_in_feed",
+                          label: "Show in Feed",
+                          cel: 'severity == "high"',
+                        },
+                        {
+                          kind: "reply",
+                          label: "Also resolve the alerts",
+                          text: "Also resolve the alerts.",
+                        },
+                      ],
+                    },
+                  ],
+            ),
+          },
+        ],
+        ["done", {}],
+      ),
+    }),
+  });
+  await page.goto(feed);
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await composer(page).fill("Open an incident for the payment API timeouts");
+  await composer(page).press("Enter");
+
+  const first = panel(page)
+    .getByRole("group", { name: "Suggested replies" })
+    .first();
+  await expect(first.getByRole("button")).toHaveText(replies);
+  await expect(
+    first.getByRole("button", { name: "Critical" }).locator(".sev-critical i"),
+  ).toHaveCount(1);
+  await expect(
+    first.getByRole("button", { name: "Low" }).locator(".sev-low i"),
+  ).toHaveCount(1);
+
+  await first.getByRole("button", { name: "High" }).click();
+  await expect.poll(() => recorded.messages.length).toBe(2);
+  expect(recorded.messages[1].body.text).toBe("High");
+  for (const label of replies)
+    await expect(first.getByRole("button", { name: label })).toBeDisabled();
+
+  release();
+  await expect(
+    panel(page).getByText("Opened it. 2 of its alerts are still firing."),
+  ).toBeVisible();
+  for (const label of replies)
+    await expect(first.getByRole("button", { name: label })).toBeEnabled();
+  const second = panel(page)
+    .getByRole("group", { name: "Suggested replies" })
+    .nth(1);
+  await expect(second.getByRole("button")).toHaveText([
+    "Also resolve the alerts",
+  ]);
+  await expect(second.locator("[class*='sev-'] i")).toHaveCount(0);
+  await expect(
+    second.getByRole("button", { name: "Show in Feed" }),
+  ).toHaveCount(0);
+  await expect(
+    panel(page).getByRole("button", { name: "Show in Feed" }),
+  ).toBeEnabled();
+});
+
+/**
  * Requirements: REV-79; assistant 8; verification Keep assistant 5. History
  * entries an approved assistant change wrote keep the user as the actor and
  * say "via assistant"; others don't.

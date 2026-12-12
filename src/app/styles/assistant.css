@@ -446,6 +446,120 @@
   font-size: 12px;
   white-space: nowrap;
 }
+
+/* Suggested replies (the user's choice list, 2026-12-12): one bordered list
+   of equal rows, the whole list dimmed while a turn runs; Show in Feed and
+   Open follow it as accent links. */
+.ai-choices {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ai-choices-busy {
+  opacity: 0.45;
+}
+.ai-choice {
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+}
+.ai-choice + .ai-choice {
+  border-top: 1px solid var(--line);
+}
+.ai-choice:hover {
+  background: var(--row-hover);
+}
+.ai-choice:disabled {
+  opacity: 1;
+}
+.ai-choice:disabled:hover {
+  background: var(--surface);
+}
+.ai-choice:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.ai-choice-sev {
+  font-weight: 600;
+}
+/* One line high, so a wrapped label keeps its mark on the first line. */
+.ai-choice-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 1.35em;
+  color: var(--accent);
+}
+.ai-choice-mark i {
+  display: block;
+  flex-shrink: 0;
+  box-sizing: content-box;
+}
+.ai-choice-l {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ai-choice-go {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--subtle);
+  opacity: 0;
+}
+.ai-choice:hover .ai-choice-go,
+.ai-choice:focus-visible .ai-choice-go {
+  opacity: 1;
+}
+.ai-choice:disabled .ai-choice-go {
+  opacity: 0;
+}
+.ai-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: -8px;
+}
+.ai-link {
+  justify-content: flex-start;
+  gap: 6px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ai-link:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ai-link svg {
+  flex-shrink: 0;
+}
+.ai-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .ai-tl li {
   display: grid;
   grid-template-columns: 66px minmax(0, 1fr);
