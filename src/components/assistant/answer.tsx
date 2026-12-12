@@ -182,6 +182,8 @@ function clock(value: string) {
 export interface AnswerActions {
   onAction: (action: AnswerAction) => void;
   busy?: boolean;
+  /** A user message follows the answer, so its replies are gone. */
+  answered?: boolean;
 }
 
 /** Severity names a reply can be: v2 alerts, incidents and Global's v1. */
@@ -212,7 +214,9 @@ const stroke = {
  * Replies, then show_in_feed and open (the user's choice list, 2026-12-12):
  * every reply is an equal row of one bordered list, led by its severity mark
  * when its label is a severity name and by an arrow otherwise; the others are
- * accent link buttons with an icon after the list.
+ * accent link buttons with an icon after the list. Replies answer only the
+ * latest question: once the user wrote again, by a reply or by typing, the
+ * list is gone and only the links stay (the user's request, 2026-12-12).
  */
 export function ActionRow({
   actions,
@@ -222,7 +226,9 @@ export function ActionRow({
   handlers: AnswerActions;
 }) {
   if (!actions.length) return null;
-  const replies = actions.filter((action) => action.kind === "reply");
+  const replies = handlers.answered
+    ? []
+    : actions.filter((action) => action.kind === "reply");
   const others = actions.filter((action) => action.kind !== "reply");
   return (
     <>

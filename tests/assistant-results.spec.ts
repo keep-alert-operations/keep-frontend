@@ -850,10 +850,11 @@ test("a cancelled Show in Feed leaves the Feed as it was", async ({ page }) => {
 /**
  * Requirements: REV-79; assistant 4, 5. An answer's replies are one list of
  * equal choices in the model's order, each a severity name led by its mark;
- * choosing one sends its text, and while that turn runs every reply waits.
- * Show in Feed sits after the replies, outside their list.
+ * choosing one sends its text and removes the list, which never comes back
+ * (the user's request, 2026-12-12). Show in Feed sits after the replies,
+ * outside their list.
  */
-test("replies are one list of choices that wait for the running turn", async ({
+test("replies are one list of choices that goes once one is chosen", async ({
   page,
 }) => {
   let release: () => void = () => {};
@@ -925,18 +926,23 @@ test("replies are one list of choices that wait for the running turn", async ({
   await first.getByRole("button", { name: "High" }).click();
   await expect.poll(() => recorded.messages.length).toBe(2);
   expect(recorded.messages[1].body.text).toBe("High");
+  const groups = panel(page).getByRole("group", { name: "Suggested replies" });
+  await expect(groups).toHaveCount(0);
   for (const label of replies)
-    await expect(first.getByRole("button", { name: label })).toBeDisabled();
+    await expect(
+      panel(page).getByRole("button", { name: label, exact: true }),
+    ).toHaveCount(0);
 
   release();
   await expect(
     panel(page).getByText("Opened it. 2 of its alerts are still firing."),
   ).toBeVisible();
+  await expect(groups).toHaveCount(1);
   for (const label of replies)
-    await expect(first.getByRole("button", { name: label })).toBeEnabled();
-  const second = panel(page)
-    .getByRole("group", { name: "Suggested replies" })
-    .nth(1);
+    await expect(
+      panel(page).getByRole("button", { name: label, exact: true }),
+    ).toHaveCount(0);
+  const second = groups.first();
   await expect(second.getByRole("button")).toHaveText([
     "Also resolve the alerts",
   ]);
@@ -944,6 +950,109 @@ test("replies are one list of choices that wait for the running turn", async ({
   await expect(
     second.getByRole("button", { name: "Show in Feed" }),
   ).toHaveCount(0);
+  await expect(
+    panel(page).getByRole("button", { name: "Show in Feed" }),
+  ).toBeEnabled();
+});
+
+/**
+ * Requirements: REV-79; assistant 4, 5, 9. A typed message answers too: a
+ * reopened chat shows replies only on an answer no user message follows,
+ * keeps Show in Feed on the answered one, and writing again removes the rest
+ * (the user's request, 2026-12-12).
+ */
+test("a reopened chat keeps replies only on the unanswered answer", async ({
+  page,
+}) => {
+  const severities = ["Critical", "High"];
+  await setup(page, {
+    chats: () => [
+      {
+        id: chatId,
+        title: "Payment API timeouts",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        applied_items: 0,
+        pending_proposals: 0,
+      },
+    ],
+    chat: (id) =>
+      id === chatId
+        ? {
+            id,
+            title: "Payment API timeouts",
+            created_at: "2026-12-12T09:00:00Z",
+            updated_at: "2026-12-12T09:00:00Z",
+            messages: [
+              userMessage(
+                "h1",
+                "Open an incident for the payment API timeouts",
+              ),
+              answer("h2", [
+                paragraph("What severity should the incident have?"),
+                {
+                  kind: "actions",
+                  items: [
+                    ...severities.map((label) => ({
+                      kind: "reply",
+                      label,
+                      text: label,
+                    })),
+                    {
+                      kind: "show_in_feed",
+                      label: "Show in Feed",
+                      cel: 'service == "payment-api"',
+                    },
+                  ],
+                },
+              ]),
+              userMessage("h3", "Make it high"),
+              answer("h4", [
+                paragraph("Opened it as high."),
+                {
+                  kind: "actions",
+                  items: [
+                    {
+                      kind: "reply",
+                      label: "Also resolve the alerts",
+                      text: "Also resolve the alerts.",
+                    },
+                  ],
+                },
+              ]),
+            ],
+            proposals: [],
+          }
+        : undefined,
+  });
+  await page.goto(feed);
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await panel(page)
+    .getByRole("button", { name: "Your chats from the last 30 days" })
+    .click();
+  await panel(page)
+    .getByRole("list", { name: "Your chats" })
+    .getByRole("button", { name: /Payment API timeouts/ })
+    .click();
+  await expect(panel(page).getByText("Opened it as high.")).toBeVisible();
+
+  const groups = panel(page).getByRole("group", { name: "Suggested replies" });
+  await expect(groups).toHaveCount(1);
+  await expect(groups.getByRole("button")).toHaveText([
+    "Also resolve the alerts",
+  ]);
+  for (const label of severities)
+    await expect(
+      panel(page).getByRole("button", { name: label, exact: true }),
+    ).toHaveCount(0);
+  await expect(
+    panel(page).getByRole("button", { name: "Show in Feed" }),
+  ).toBeEnabled();
+
+  await composer(page).fill("Leave them open");
+  await composer(page).press("Enter");
+  await expect(panel(page).getByText("Done.")).toBeVisible();
+  await expect(groups).toHaveCount(0);
   await expect(
     panel(page).getByRole("button", { name: "Show in Feed" }),
   ).toBeEnabled();
