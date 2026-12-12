@@ -5,7 +5,14 @@
  * composer. Docked on the right from 1,180px, a floating layer below that.
  * Nothing is kept in local storage; an unsent message lives in this tab.
  */
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, message as errorText } from "@/lib/api";
 import {
   AssistantError,
@@ -112,6 +119,33 @@ const upsertStep = (steps: Step[], step: Step) => {
   next[index] = step;
   return next;
 };
+/** What the user sent in this chat, oldest first and in the log's order,
+ * unsent and running messages included: the history Up and Down walk through
+ * in the composer (REV-79). A message repeated in a row counts once. */
+function sentHistory(
+  messages: Message[],
+  notices: Notice[],
+  turn: Turn | undefined,
+): string[] {
+  const known = new Set(messages.map((item) => item.id));
+  const texts: string[] = [];
+  const add = (text?: string) => {
+    if (text?.trim() && texts.at(-1) !== text) texts.push(text);
+  };
+  const after = (id: string) => {
+    for (const notice of notices) if (notice.after === id) add(notice.userText);
+  };
+  after("");
+  for (const item of messages) {
+    if (item.role === "user") add(item.text);
+    after(item.id);
+  }
+  for (const notice of notices)
+    if (notice.after && !known.has(notice.after)) add(notice.userText);
+  if (turn && !turn.stored) add(turn.text);
+  return texts;
+}
+
 /** A failure after which the server may still have run the command. */
 const outcomeUnknown = (failure: unknown) =>
   !(failure instanceof ApiError) ||
@@ -458,6 +492,11 @@ export function AssistantPanel({
   const cancelledRef = useRef(new Map<string, Cancelled>());
   const alive = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
+  // The sent message the composer shows (REV-79): its place in sentHistory
+  // and the draft that comes back after the newest. Null while typing.
+  const recall = useRef<{ at: number; typed: string } | null>(null);
+  // Where the caret goes once a recalled message is in the box.
+  const caret = useRef<number | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const inputId = useId(),
@@ -486,6 +525,12 @@ export function AssistantPanel({
     const node = log.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [messages, proposals, notices, turn, view]);
+
+  useLayoutEffect(() => {
+    if (caret.current === null) return;
+    input.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [draft]);
 
   async function loadChats() {
     setChats((previous) => ({ ...previous, loading: true, error: undefined }));
@@ -533,6 +578,7 @@ export function AssistantPanel({
   }
   function reset(next?: string) {
     stopTurn();
+    recall.current = null;
     chatRef.current = next;
     setChatId(next);
     setMessages([]);
@@ -839,8 +885,39 @@ export function AssistantPanel({
   function submit() {
     if (turnRef.current || !draft.trim()) return;
     const text = draft;
+    recall.current = null;
     setDraft("");
     void send(text);
+  }
+
+  /** Up and Down walk what the user sent in this chat (REV-79), as in a
+   * prompt box: Up recalls the previous message, Down the next one and, after
+   * the newest, the draft being typed. A key recalls when the caret is at the
+   * start (Up) or the end (Down), or when the box shows a recalled message
+   * unedited; otherwise it moves the caret, so a long or multi-line draft is
+   * crossed row by row first. Returns whether it recalled. */
+  function walk(box: HTMLTextAreaElement, older: boolean): boolean {
+    const { selectionStart: start, selectionEnd: end, value } = box;
+    if (start !== end) return false;
+    const sent = sentHistory(messages, notices, turn);
+    const current = recall.current;
+    if (!older && !current) return false;
+    // sent.length stands for the draft being typed.
+    const at = current ? Math.min(current.at, sent.length) : sent.length;
+    const next = older ? at - 1 : at + 1;
+    if (next < 0 || next > sent.length) return false;
+    const unedited = current !== null && value === sent[at];
+    if (!unedited && start !== (older ? 0 : value.length)) return false;
+    const typed = current?.typed ?? value;
+    recall.current = next === sent.length ? null : { at: next, typed };
+    const text = next === sent.length ? typed : sent[next];
+    // The caret ends up at the end, where typing goes on.
+    if (text === value) box.setSelectionRange(text.length, text.length);
+    else {
+      caret.current = text.length;
+      setDraft(text);
+    }
+    return true;
   }
 
   const handlers = { onAction, busy: Boolean(turn) };
@@ -1228,7 +1305,16 @@ export function AssistantPanel({
                 ) {
                   event.preventDefault();
                   submit();
-                }
+                } else if (
+                  (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                  !event.shiftKey &&
+                  !event.altKey &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.nativeEvent.isComposing &&
+                  walk(event.currentTarget, event.key === "ArrowUp")
+                )
+                  event.preventDefault();
               }}
             />
             <button
