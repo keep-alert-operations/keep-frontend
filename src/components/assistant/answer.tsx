@@ -184,7 +184,36 @@ export interface AnswerActions {
   busy?: boolean;
 }
 
-/** Buttons for show_in_feed, open and reply; the first is the strongest. */
+/** Severity names a reply can be: v2 alerts, incidents and Global's v1. */
+const SEVERITIES = new Set([
+  "critical",
+  "error",
+  "high",
+  "major",
+  "warning",
+  "medium",
+  "low",
+  "clear",
+]);
+
+const stroke = {
+  width: 14,
+  height: 14,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 2,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+};
+
+/**
+ * Replies, then show_in_feed and open (the user's choice list, 2026-12-12):
+ * every reply is an equal row of one bordered list, led by its severity mark
+ * when its label is a severity name and by an arrow otherwise; the others are
+ * accent link buttons with an icon after the list.
+ */
 export function ActionRow({
   actions,
   handlers,
@@ -193,20 +222,69 @@ export function ActionRow({
   handlers: AnswerActions;
 }) {
   if (!actions.length) return null;
+  const replies = actions.filter((action) => action.kind === "reply");
+  const others = actions.filter((action) => action.kind !== "reply");
   return (
-    <div className="cc-a">
-      {actions.map((action, index) => (
-        <button
-          key={`${action.kind}:${index}`}
-          type="button"
-          className={`btn btn-sm${index ? " btn-g" : ""}`}
-          disabled={action.kind === "reply" && handlers.busy}
-          onClick={() => handlers.onAction(action)}
+    <>
+      {replies.length > 0 && (
+        <div
+          className={`ai-choices${handlers.busy ? " ai-choices-busy" : ""}`}
+          role="group"
+          aria-label="Suggested replies"
         >
-          {action.label}
-        </button>
-      ))}
-    </div>
+          {replies.map((action, index) => {
+            const severity = action.label.trim().toLowerCase();
+            const sev = SEVERITIES.has(severity) ? ` sev-${severity}` : "";
+            return (
+              <button
+                key={`reply:${index}`}
+                type="button"
+                className={`ai-choice${sev ? " ai-choice-sev" : ""}`}
+                disabled={handlers.busy}
+                onClick={() => handlers.onAction(action)}
+              >
+                <span className={`ai-choice-mark${sev}`} aria-hidden="true">
+                  {sev ? (
+                    <i />
+                  ) : (
+                    <svg {...stroke}>
+                      <path d="M5 12h14M13 6l6 6-6 6" />
+                    </svg>
+                  )}
+                </span>
+                <span className={`ai-choice-l${sev}`}>{action.label}</span>
+                <svg className="ai-choice-go" {...stroke}>
+                  <path d="M9 10l-5 5 5 5M20 4v7a4 4 0 0 1-4 4H4" />
+                </svg>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {others.length > 0 && (
+        <div className="ai-links">
+          {others.map((action, index) => (
+            <button
+              key={`${action.kind}:${index}`}
+              type="button"
+              className="ai-link"
+              onClick={() => handlers.onAction(action)}
+            >
+              <svg {...stroke}>
+                <path
+                  d={
+                    action.kind === "show_in_feed"
+                      ? "M3 6h18M7 12h10M10 18h4"
+                      : "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
+                  }
+                />
+              </svg>
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
