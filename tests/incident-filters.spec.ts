@@ -244,6 +244,35 @@ test("incident filters capture all supported fields and reset query-bound pagina
     });
 });
 
+test("incident filter dropdowns look clickable and the advanced toggle names its action", async ({
+  page,
+}) => {
+  await setup(page);
+  for (const name of [
+    "Status",
+    "Severity",
+    "Assignee",
+    "Creation source",
+    "Sort",
+  ])
+    await expect(page.getByRole("combobox", { name, exact: true })).toHaveCSS(
+      "cursor",
+      "pointer",
+    );
+  const rows = page.getByLabel("Rows per page");
+  await expect(rows).toBeHidden();
+  await page.getByRole("button", { name: "More filters", exact: true }).click();
+  await expect(rows).toBeVisible();
+  await expect(rows).toHaveCSS("cursor", "pointer");
+  const less = page.getByRole("button", { name: "Less filters", exact: true });
+  await expect(less).toHaveAttribute("aria-expanded", "true");
+  await less.click();
+  await expect(rows).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "More filters", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
+});
+
 test("incident queries distinguish failure and empty, and clear records on access loss", async ({
   page,
 }) => {
