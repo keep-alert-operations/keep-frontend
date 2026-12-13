@@ -350,7 +350,7 @@ export function IncidentList({ scope }: { scope: Scope }) {
             aria-controls={moreId}
             onClick={() => setMore((value) => !value)}
           >
-            More filters
+            {more ? "Less filters" : "More filters"}
             {advancedCount > 0 && <b>{advancedCount}</b>}
           </button>
           <span className="grow" />

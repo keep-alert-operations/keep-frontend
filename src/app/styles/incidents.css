@@ -89,6 +89,10 @@
 .inc-filters p {
   margin: 0;
 }
+/* Native selects keep the arrow cursor; the filters should read as clickable. */
+.inc-filters select.inp:not(:disabled) {
+  cursor: pointer;
+}
 .inc-search {
   width: 280px;
 }
