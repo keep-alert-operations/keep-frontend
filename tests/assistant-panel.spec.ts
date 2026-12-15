@@ -1332,3 +1332,91 @@ test("the chat shows what was used and Undo takes a remembered word back", async
     change_id: "r1",
   });
 });
+
+/**
+ * Requirements: REV-82; assistant 13. Clear everything blanks what the open chat
+ * shows of it, whatever the user opens next, also when a turn was running.
+ */
+for (const running of [false, true])
+  test(`Clear everything reaches the open chat${running ? " after a running turn" : ""}`, async ({
+    page,
+  }) => {
+    const text = "Remember that prod means payments-eu";
+    let state = "saved";
+    const receipt = () =>
+      state === "saved"
+        ? {
+            kind: "memory",
+            id: "r1",
+            action: "remembered",
+            state,
+            name: "“prod”",
+            text: " means payments-eu",
+          }
+        : { kind: "memory", id: "r1", action: "remembered", state };
+    const messages = () => [
+      userMessage("m1", text),
+      answer("m2", [receipt()]),
+      ...(running ? [userMessage("m3", "And now?"), answer("m4", [])] : []),
+    ];
+    await setup(page, {
+      memory: () => (state === "saved" ? [prod] : []),
+      turn: (_, index) => ({
+        stream: index
+          ? sse(
+              ["turn", { user_message: userMessage("m3", "And now?") }],
+              ["message", { message: answer("m4", []) }],
+              ["done", {}],
+            )
+          : sse(
+              ["turn", { user_message: userMessage("m1", text) }],
+              ["message", { message: answer("m2", [receipt()]) }],
+              ["done", {}],
+            ),
+      }),
+      chat: (id) => ({
+        id,
+        title: text,
+        created_at: "2026-12-07T09:00:00Z",
+        updated_at: "2026-12-07T09:00:00Z",
+        messages: messages(),
+        proposals: [],
+      }),
+    });
+    await page.route("**/memory/clear", (route) => {
+      state = "cleared";
+      return route.fallback();
+    });
+    await page.goto(feed);
+    await tile(page).click();
+    await composer(page).fill(text);
+    await composer(page).press("Enter");
+    const shown = panel(page).getByText("“prod” means payments-eu");
+    await expect(shown).toBeVisible();
+    let finish = () => {};
+    if (running) {
+      const answered = new Promise<void>((resolve) => (finish = resolve));
+      await page.route("**/messages", async (route) => {
+        await answered;
+        return route.fallback();
+      });
+      await composer(page).fill("And now?");
+      await composer(page).press("Enter");
+    }
+    await knownButton(page).click();
+    await panel(page).getByRole("button", { name: "Clear everything" }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Clear everything" })
+      .click();
+    await expect(panel(page).getByText("Nothing learned yet")).toBeVisible();
+    await panel(page)
+      .getByRole("button", { name: "Your chats from the last 30 days" })
+      .click();
+    await panel(page).getByRole("button", { name: "Back to the chat" }).click();
+    finish();
+    await expect(
+      panel(page).getByText("Remembered, then cleared with everything else."),
+    ).toBeVisible();
+    await expect(shown).toHaveCount(0);
+  });

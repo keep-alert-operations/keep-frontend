@@ -45,6 +45,7 @@ export function KnownView({
   csrf,
   version,
   confirm,
+  onCleared,
 }: {
   tenantId: string;
   tenantName: string;
@@ -52,6 +53,8 @@ export function KnownView({
   /** Reads the list again when it changes: the panel opened or a turn ended. */
   version: string;
   confirm: (options: ConfirmOptions) => Promise<boolean>;
+  /** The server blanked what the user's chats showed of it. */
+  onCleared: () => void;
 }) {
   const [items, setItems] = useState<MemoryItem[]>();
   const [loadError, setLoadError] = useState<unknown>();
@@ -132,6 +135,8 @@ export function KnownView({
         setStatus("Cleared.");
       },
     );
+    // Also after an error: the server may have done it.
+    onCleared();
   }
 
   return (

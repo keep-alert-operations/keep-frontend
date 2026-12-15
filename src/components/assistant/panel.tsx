@@ -488,6 +488,8 @@ export function AssistantPanel({
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
   const turnRef = useRef<Turn | null>(null);
+  // The open chat must be read again once the running turn ends.
+  const reread = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const stopped = useRef(false);
   const createCommand = useRef<string | null>(null);
@@ -610,7 +612,9 @@ export function AssistantPanel({
     try {
       const chat = await readChat(tenantId, id);
       if (!alive.current || chatRef.current !== id) return;
-      setMessages(Array.isArray(chat.messages) ? chat.messages : []);
+      // A running turn's own messages may be missing from what was read.
+      if (turnRef.current) reread.current = true;
+      else setMessages(Array.isArray(chat.messages) ? chat.messages : []);
       putProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
     } catch {
       /* The log keeps what it showed; the next action rereads. */
@@ -809,8 +813,16 @@ export function AssistantPanel({
       };
       setNotices((list) => [...list, notice]);
     }
-    if (chat && (truncated || failed?.code === "cut_off" || stopped.current))
+    if (
+      chat &&
+      (truncated ||
+        failed?.code === "cut_off" ||
+        stopped.current ||
+        reread.current)
+    ) {
+      reread.current = false;
       void refresh(chat);
+    }
   }
 
   async function command(
@@ -924,11 +936,13 @@ export function AssistantPanel({
     setView("known");
     setTimeout(() => back.current?.focus(), 0);
   }
+  /** Clear everything blanked what the open chat showed of it (REV-82). */
+  function cleared() {
+    if (turnRef.current) reread.current = true;
+    else if (chatRef.current) void refresh(chatRef.current);
+  }
   function showChat() {
     setView("chat");
-    // Clear everything blanks what the open chat showed of it (REV-82).
-    if (view === "known" && chatRef.current && !turnRef.current)
-      void refresh(chatRef.current);
     setTimeout(() => input.current?.focus(), 0);
   }
 
@@ -1176,6 +1190,7 @@ export function AssistantPanel({
             csrf={csrf}
             version={`${controller.open}:${messages.length}`}
             confirm={confirm}
+            onCleared={cleared}
           />
         ) : view === "history" ? (
           <div className="ai-log ai-hist" ref={log}>

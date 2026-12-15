@@ -133,14 +133,18 @@ function ProblemList({ scope }: { scope: Scope }) {
   }
   function changed(next: State) {
     setSaid(SAID[next]);
-    setCursor(null);
-    result.reload();
+    again();
     // The row leaves this view; the keyboard stays at the list.
     table.current?.focus();
   }
+  // From the first page: a page cursor lives 15 minutes.
+  function again() {
+    setCursor(null);
+    result.reload();
+  }
   function stale() {
     setSaid("Its status was changed meanwhile. This is the list now.");
-    result.reload();
+    again();
   }
   return (
     <Page
@@ -226,7 +230,7 @@ function ProblemList({ scope }: { scope: Scope }) {
           <div className="notice error" role="alert">
             The problems couldn’t be loaded. Try again in a moment.
           </div>
-          <button type="button" className="btn" onClick={result.reload}>
+          <button type="button" className="btn" onClick={again}>
             Try again
           </button>
         </div>
@@ -376,9 +380,12 @@ function ProblemRow({
   onStale: () => void;
 }) {
   const command = useCommand(scope.session.csrf_token, scope.onDenied);
+  // After an unknown outcome the next click repeats this one, whatever its button.
+  const [asked, setAsked] = useState<State>();
   const open = problem.state === "open";
   const returned = problem.came_back !== "0";
   async function set(state: State) {
+    setAsked(state);
     const done = await command.execute<Problem>(
       `${problemsPath}/${problem.number}/state`,
       { state, expected_revision: problem.revision },
@@ -398,7 +405,7 @@ function ProblemRow({
       type="button"
       className="ibtn"
       aria-label={`${label} #${problem.number}`}
-      disabled={command.busy}
+      disabled={command.busy || (command.uncertain && state !== asked)}
       onClick={() => void set(state)}
     >
       {label}

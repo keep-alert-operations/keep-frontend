@@ -34,6 +34,10 @@ interface Server {
   service: { state: string; last_review_at: string | null };
   size: number;
   fail: boolean;
+  /** Changes are stored, but their answer is lost. */
+  lost: boolean;
+  /** Page cursors have expired. */
+  expired: boolean;
   changes: Record<string, unknown>[];
 }
 
@@ -44,6 +48,8 @@ async function setup(page: Page, problems: Problem[], superAdmin = true) {
     service: { state: "running", last_review_at: ago(0.07) },
     size: 50,
     fail: false,
+    lost: false,
+    expired: false,
     changes: [],
   };
   await page.clock.setFixedTime(now);
@@ -85,6 +91,11 @@ async function setup(page: Page, problems: Problem[], superAdmin = true) {
         json: { error: { code: "unavailable", message: "Unavailable" } },
       });
     const query = new URL(route.request().url()).searchParams;
+    if (server.expired && query.has("cursor"))
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: "cursor_expired", message: "Expired" } },
+      });
     const of = (state: string) =>
       server.problems.filter((item) => item.state === state);
     const state = query.get("state")!;
@@ -117,7 +128,11 @@ async function setup(page: Page, problems: Problem[], superAdmin = true) {
     const body = route.request().postDataJSON();
     const number = new URL(route.request().url()).pathname.split("/").at(-2);
     const item = server.problems.find((one) => one.number === number)!;
+    const repeated = server.changes.some(
+      (change) => change.command_id === body.command_id,
+    );
     server.changes.push({ number, ...body });
+    if (repeated) return route.fulfill({ json: { data: item, meta: {} } });
     if (item.revision !== body.expected_revision)
       return route.fulfill({
         status: 409,
@@ -130,6 +145,7 @@ async function setup(page: Page, problems: Problem[], superAdmin = true) {
       changed_by: "Dana Levi",
       ...(body.state === "open" ? { came_back: "0" } : {}),
     });
+    if (server.lost) return route.fulfill({ status: 503, json: {} });
     return route.fulfill({ json: { data: item, meta: {} } });
   });
   return server;
@@ -250,6 +266,45 @@ test("a status changed by someone else reloads the list", async ({ page }) => {
   );
   await expect(rows(page)).toHaveCount(1);
   expect(server.problems[0].state).toBe("fixed");
+});
+
+/** Requirements: REV-82; assistant 15; shared commands. After an unknown outcome only
+ * the same action can be repeated, so the page never announces another one. */
+test("a change whose answer was lost is repeated, not replaced", async ({
+  page,
+}) => {
+  const server = await setup(page, [problem(118, 9), problem(121, 7)]);
+  server.lost = true;
+  await page.goto(address);
+  const fixed = page.getByRole("button", { name: "Mark fixed #118" });
+  const dismiss = page.getByRole("button", { name: "Dismiss #118" });
+  await fixed.click();
+  await expect(rows(page).first()).toContainText("The outcome is uncertain.");
+  await expect(dismiss).toBeDisabled();
+  server.lost = false;
+  await fixed.click();
+  await expect(page.locator(".adm-note")).toHaveText(
+    "Marked fixed. If it happens again, it comes back to Open.",
+  );
+  await expect(rows(page)).toHaveCount(1);
+  expect(server.changes).toHaveLength(2);
+  expect(server.changes[1]).toEqual(server.changes[0]);
+});
+
+/** Requirements: REV-82; assistant 15. A page cursor lives 15 minutes. */
+test("Try again leaves an expired page for the first one", async ({ page }) => {
+  const server = await setup(
+    page,
+    Array.from({ length: 5 }, (_, at) => problem(101 + at, 9 - at)),
+  );
+  server.size = 2;
+  await page.goto(address);
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(rows(page).first()).toContainText("#103");
+  server.expired = true;
+  await page.getByRole("button", { name: "Next page" }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(rows(page).first()).toContainText("#101");
 });
 
 /** Requirements: REV-82; assistant 15; plan A7 and A14. */
