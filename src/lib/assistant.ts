@@ -71,10 +71,10 @@ export interface MemoryBlock {
   /** Follows the name; for `not_saved`, why nothing was saved. */
   text?: string;
 }
-/** One thing the assistant knows about the user (REV-82). */
+/** One thing the assistant knows about the user (REV-82, REV-83). */
 export interface MemoryItem {
   id: string;
-  area: "words" | "usual" | "style";
+  area: "words" | "usual" | "style" | "notes";
   name: string;
   text: string;
   /** The whole text, when `text` is shortened. */

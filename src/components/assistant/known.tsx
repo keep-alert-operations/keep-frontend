@@ -1,6 +1,6 @@
 "use client";
 /**
- * What the assistant knows about the user (REV-82; assistant 5, 9 and 13): the
+ * What the assistant knows about the user (REV-82, REV-83; assistant 5, 9, 13): the
  * list with Forget and Clear everything, and the receipt of a change the user
  * asked for in a chat.
  */
@@ -21,6 +21,7 @@ const GROUPS: [MemoryItem["area"], string][] = [
   ["words", "What your words mean"],
   ["usual", "What you usually look at"],
   ["style", "How you like answers"],
+  ["notes", "Other things you asked me to remember"],
 ];
 
 /** "today", "yesterday", "5 days ago" or "3 weeks ago", by calendar day. */
@@ -111,7 +112,12 @@ export function KnownView({
       (commandId) => forgetMemory(tenantId, item.id, commandId, csrf),
       () => {
         setItems((list) => list?.filter((known) => known.id !== item.id));
-        setStatus("Forgotten. I won’t learn that one again.");
+        // A note is never learned, so there is nothing to promise.
+        setStatus(
+          item.area === "notes"
+            ? "Forgotten."
+            : "Forgotten. I won’t learn that one again.",
+        );
       },
     );
   async function clear() {
@@ -266,7 +272,7 @@ const undone = (block: MemoryBlock) =>
     ? `Undone. I no longer remember ${block.name}.`
     : block.action === "forgotten"
       ? `Undone. I remember ${block.name} again.`
-      : `Undone. ${block.name} is back to what it was.`;
+      : "Undone. The earlier version is back.";
 
 export interface ReceiptHandlers {
   undo: (changeId: string) => void;
