@@ -200,9 +200,10 @@ test("viewers see that changes need edit access", async ({ page }) => {
 });
 
 /**
- * Requirements: REV-79; assistant 9; verification Keep assistant 15. History
- * lists the user's chats with what happened in each, and opening one shows
- * its messages and every card in its final state.
+ * Requirements: REV-79, REV-82; assistant 9; verification Keep assistant 15.
+ * History lists the user's chats with what happened in each and says that
+ * Keep reviews them, and opening one shows its messages and every card in its
+ * final state.
  */
 test("history lists chats and reopens one with its final cards", async ({
   page,
@@ -276,7 +277,7 @@ test("history lists chats and reopens one with its final cards", async ({
   await expect(list.getByRole("button").nth(2)).toContainText("Questions only");
   await expect(
     panel(page).getByText(
-      "Only you can see your chats. A chat is hidden 30 days after its last activity.",
+      "No other user can open your chats. Keep reviews them automatically, to list what the assistant should do better and to learn how you work. A chat is hidden 30 days after its last activity.",
     ),
   ).toBeVisible();
   await panel(page)
@@ -1140,4 +1141,194 @@ test("an unreadable status keeps the assistant off", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(
     0,
   );
+});
+
+const knownItem = (id: string, more: Record<string, unknown>) => ({
+  id,
+  area: "words",
+  source: "learned",
+  chats: 6,
+  last_used_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  ...more,
+});
+const services = knownItem("k-services", {
+  name: "“my services”",
+  text: ": checkout-api, payments-db, cart-worker, billing-api and 14 more",
+  full: ": checkout-api, payments-db, cart-worker, billing-api, gateway and the rest",
+});
+const prod = knownItem("k-prod", {
+  name: "“prod”",
+  text: ": payments-eu",
+  source: "told",
+});
+const period = knownItem("k-period", {
+  area: "usual",
+  name: "The last 24 hours",
+  text: " when you give no time",
+  last_used_at: new Date(Date.now() - 21 * 86400000).toISOString(),
+});
+const knownButton = (page: import("@playwright/test").Page) =>
+  panel(page).getByRole("button", { name: "What I know about you" });
+
+/**
+ * Requirements: REV-82; assistant 5, 13. The person button lists what the
+ * assistant knows, by kind and with where it came from; one item is
+ * forgotten at once, and Clear everything asks first. Escape in that question
+ * keeps the panel. Another tenant has its own list.
+ */
+test("what the assistant knows can be read, forgotten and cleared", async ({
+  page,
+}) => {
+  let fails = true;
+  const recorded = await setup(page, {
+    second: true,
+    memory: (id) =>
+      fails ? "error" : id === otherTenant ? [] : [services, prod, period],
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await knownButton(page).click();
+  await expect(
+    panel(page).getByText(
+      "What I know about you couldn’t be loaded. Chats still work without it.",
+    ),
+  ).toBeVisible();
+  fails = false;
+  await panel(page).getByRole("button", { name: "Try again" }).click();
+  const words = panel(page).getByRole("list", { name: "What your words mean" });
+  await expect(words.getByRole("listitem")).toHaveText([
+    "“my services”: checkout-api, payments-db, cart-worker, billing-api and 14 moreFrom 6 chats, last used today",
+    "“prod”: payments-euYou told me, today",
+  ]);
+  await expect(
+    panel(page)
+      .getByRole("list", { name: "What you usually look at" })
+      .getByRole("listitem"),
+  ).toHaveText(
+    "The last 24 hours when you give no timeFrom 6 chats, last used 3 weeks ago",
+  );
+
+  await panel(page).getByRole("button", { name: "Forget “prod”" }).click();
+  await expect(
+    panel(page).getByText("Forgotten. I won’t learn that one again."),
+  ).toBeFocused();
+  await expect(words.getByRole("listitem")).toHaveCount(1);
+  expect(recorded.memory.map((item) => item.path)).toEqual([
+    "/memory/k-prod/forget",
+  ]);
+
+  const clear = panel(page).getByRole("button", { name: "Clear everything" });
+  await clear.click();
+  const question = page.getByRole("alertdialog", {
+    name: "Clear everything I know about you?",
+  });
+  await expect(question).toContainText("can’t be undone");
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(panel(page)).toBeVisible();
+  await expect(clear).toBeFocused();
+  await clear.click();
+  await question.getByRole("button", { name: "Clear everything" }).click();
+  await expect(panel(page).getByText("Nothing learned yet")).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  expect(recorded.memory.at(-1)?.path).toBe("/memory/clear");
+
+  await page.getByLabel("Tenant", { exact: true }).selectOption(otherTenant);
+  await expect(page).toHaveURL(new RegExp(`/tenants/${otherTenant}/alerts$`));
+  await knownButton(page).click();
+  await expect(panel(page).getByText("Nothing learned yet")).toBeVisible();
+});
+
+/**
+ * Requirements: REV-82; assistant 4, 5, 13. A known word shows what was used
+ * as a link to the list. A change the user asked for leaves a receipt whose
+ * Undo takes it back, or says why it can't.
+ */
+test("the chat shows what was used and Undo takes a remembered word back", async ({
+  page,
+}) => {
+  const step = {
+    id: "s1",
+    state: "done",
+    label: "Used what I know",
+    detail: "“my services” means 5 objects",
+    detail_kind: "memory",
+  };
+  const receipt = (id: string, action: string, name: string, text: string) => ({
+    kind: "memory",
+    id,
+    action,
+    state: "saved",
+    name,
+    text,
+  });
+  const blocks = [
+    receipt("r1", "remembered", "“prod”", " means payments-eu"),
+    receipt("r2", "changed", "“tonight”", " means 20:00 to 06:00"),
+  ];
+  const text = "Remember that prod means payments-eu";
+  const recorded = await setup(page, {
+    memory: () => [services],
+    memoryCommand: (_, body) =>
+      body.change_id === "r2" ? "changed" : undefined,
+    turn: () => ({
+      stream: sse(
+        ["turn", { user_message: userMessage("m1", text) }],
+        ["step", step],
+        ["message", { message: answer("m2", blocks, [step]) }],
+        ["done", {}],
+      ),
+    }),
+    chat: (id) => ({
+      id,
+      title: text,
+      created_at: "2026-12-07T09:00:00Z",
+      updated_at: "2026-12-07T09:00:00Z",
+      messages: [userMessage("m1", text), answer("m2", blocks, [step])],
+      proposals: [],
+    }),
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill(text);
+  await composer(page).press("Enter");
+  await expect(panel(page).getByText("“prod” means payments-eu")).toBeVisible();
+
+  await panel(page)
+    .getByRole("button", { name: "“my services” means 5 objects" })
+    .click();
+  await expect(
+    panel(page).getByRole("heading", { name: "What I know about you" }),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: "Back to the chat" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(composer(page)).toBeFocused();
+
+  await panel(page)
+    .getByRole("button", { name: "Undo: Changed “tonight”" })
+    .click();
+  await expect(
+    panel(page).getByText("This changed later, so it can't be undone."),
+  ).toBeVisible();
+  await panel(page)
+    .getByRole("button", { name: "Undo: Remembered “prod”" })
+    .click();
+  await expect(
+    panel(page).getByText("Undone. I no longer remember “prod”."),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: "Undo: Remembered “prod”" }),
+  ).toHaveCount(0);
+  expect(recorded.memory.map((item) => item.path)).toEqual([
+    "/memory/undo",
+    "/memory/undo",
+  ]);
+  expect(recorded.memory[1].body).toEqual({
+    command_id: expect.any(String),
+    message_id: "m2",
+    change_id: "r1",
+  });
 });

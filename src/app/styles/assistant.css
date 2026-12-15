@@ -407,6 +407,20 @@
   margin-top: 1px;
 }
 
+.ai-rcpt .cel-link {
+  align-self: center;
+  flex-shrink: 0;
+  margin-left: auto;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.ai-step .cel-link {
+  font-size: 12.5px;
+  text-align: left;
+}
+
 /* Results, figures, filters and timelines */
 .ai-res {
   margin: 0;
@@ -656,6 +670,60 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+}
+/* ---------- What I know about you (REV-82) ---------- */
+.lrn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lrn h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lrn ul {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  list-style: none;
+  overflow: hidden;
+}
+.lrn li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 6px 8px 12px;
+}
+.lrn li + li {
+  border-top: 1px solid var(--line);
+}
+.lrn-t {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.lrn-t b {
+  font-weight: 600;
+}
+.lrn-m {
+  display: block;
+  margin-top: 2px;
+  color: var(--subtle);
+  font-size: 12px;
+}
+.lrn-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 .hist {
   display: flex;

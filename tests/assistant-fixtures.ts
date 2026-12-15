@@ -232,10 +232,15 @@ export interface Options {
   ) => CommandAnswer | undefined;
   alertHistory?: Row[];
   incidentActivity?: Row[];
+  /** What the assistant knows about the user, by tenant (REV-82). */
+  memory?: (tenantId: string) => Row[] | "error";
+  /** Answers forget, clear and undo; refused with 409 when it says so. */
+  memoryCommand?: (operation: string, body: Row) => "changed" | undefined;
 }
 export interface Recorded {
   messages: { path: string; body: Row }[];
   commands: { operation: string; id: string; body: Row }[];
+  memory: { path: string; body: Row }[];
   created: Row[];
   status: string[];
   alertQueries: URLSearchParams[];
@@ -250,6 +255,7 @@ export async function setup(page: Page, options: Options = {}) {
   const recorded: Recorded = {
     messages: [],
     commands: [],
+    memory: [],
     created: [],
     status: [],
     alertQueries: [],
@@ -351,6 +357,31 @@ export async function setup(page: Page, options: Options = {}) {
               status: 404,
               json: { error: { code: "not_found", message: "Not found" } },
             });
+      }
+      if (rest === "/memory" && method === "GET") {
+        const items = options.memory?.(tenantId) ?? [];
+        return items === "error"
+          ? route.fulfill({
+              status: 500,
+              json: { error: { code: "internal", message: "Failed" } },
+            })
+          : route.fulfill(ok({ items }));
+      }
+      if (rest.startsWith("/memory/") && method === "POST") {
+        const body = request.postDataJSON() as Row;
+        recorded.memory.push({ path: rest, body });
+        const operation = rest.split("/").at(-1)!;
+        return options.memoryCommand?.(operation, body) === "changed"
+          ? route.fulfill({
+              status: 409,
+              json: {
+                error: {
+                  code: "memory_changed",
+                  message: "This changed later, so it can't be undone.",
+                },
+              },
+            })
+          : route.fulfill(ok({ state: "done" }));
       }
       const command = rest.match(/^\/proposals\/([^/]+)\/([a-z-]+)$/);
       if (command && method === "POST") {
