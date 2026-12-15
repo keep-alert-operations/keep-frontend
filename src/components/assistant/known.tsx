@@ -272,7 +272,7 @@ const undone = (block: MemoryBlock) =>
     ? `Undone. I no longer remember ${block.name}.`
     : block.action === "forgotten"
       ? `Undone. I remember ${block.name} again.`
-      : `Undone. ${block.name} is back to what it was.`;
+      : "Undone. The earlier version is back.";
 
 export interface ReceiptHandlers {
   undo: (changeId: string) => void;
