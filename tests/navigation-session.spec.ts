@@ -251,10 +251,10 @@ test("expired sign-in recovery remains outside the workspace session check", asy
   expect(sessions).toBe(0);
 });
 
-/** Requirements: REV-72; shared system 3; tenant access 7. In Global the
- * Admin link appears only for global super admins and opens Integrations and
- * Platform; Operators, Permissions and Access audit don't exist there. */
-test("Global administration shows only Integrations and Platform to super admins", async ({
+/** Requirements: REV-72, REV-82; shared system 3; tenant access 7. In Global
+ * the Admin link appears only for global super admins and opens Integrations,
+ * Platform and Assistant; Operators, Permissions and Access audit don't exist there. */
+test("Global administration shows only the platform-wide tabs to super admins", async ({
   page,
 }) => {
   await setup(page, "admin", true);
@@ -266,7 +266,11 @@ test("Global administration shows only Integrations and Platform to super admins
   await expect(
     page.getByRole("heading", { name: "Integrations", exact: true, level: 1 }),
   ).toBeVisible();
-  await expect(tabs.getByRole("link")).toHaveText(["Integrations", "Platform"]);
+  await expect(tabs.getByRole("link")).toHaveText([
+    "Integrations",
+    "Platform",
+    "Assistant",
+  ]);
   await tabs.getByRole("link", { name: "Platform", exact: true }).click();
   await expect(
     page.getByRole("heading", {
@@ -293,6 +297,7 @@ test("Global administration shows only Integrations and Platform to super admins
     "Access audit",
     "Integrations",
     "Platform",
+    "Assistant",
   ]);
 });
 

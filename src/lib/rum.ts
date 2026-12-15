@@ -31,6 +31,7 @@ const SECTIONS: Record<string, string> = {
   dashboards: "dashboards",
   reports: "reports",
   operators: "admin",
+  assistant: "admin",
   administration: "admin",
   "global-admin": "admin",
 };
@@ -85,7 +86,7 @@ export function routeOf(path: string): string {
   return path
     .split("?")[0]
     .split("/")
-    .map((part) => (UUID.test(part) ? "{id}" : part))
+    .map((part) => (UUID.test(part) || /^\d+$/.test(part) ? "{id}" : part))
     .join("/");
 }
 

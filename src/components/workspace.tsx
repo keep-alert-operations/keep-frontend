@@ -17,6 +17,7 @@ import { liveStream } from "@/lib/live-stream";
 import { Alerts } from "./alerts";
 import { Resources } from "./resources";
 import { Administration } from "./administration";
+import { AssistantProblems } from "./assistant-problems";
 import { Integrations } from "./integrations";
 import { ErrorNotice } from "./ui";
 import { Icon } from "./icons";
@@ -50,8 +51,8 @@ const sections = [
 const tenantAdminPages = ["operators", "permissions", "audit"];
 
 /** The Administration tabs this user sees in this tenant, in order. In Global
- * only global super-admins get Administration, with Integrations and Platform
- * (REV-72). */
+ * only global super-admins get Administration, with Integrations, Platform
+ * (REV-72) and Assistant (REV-82). */
 function adminTabs(tenant: Tenant, session: Session): [string, string][] {
   return [
     ...(tenant.kind === "global"
@@ -69,6 +70,7 @@ function adminTabs(tenant: Tenant, session: Session): [string, string][] {
       ? ([
           ["integrations", "Integrations"],
           ["platform", "Platform"],
+          ["assistant", "Assistant"],
         ] as [string, string][])
       : []),
   ];
@@ -365,6 +367,7 @@ export function Workspace() {
     "audit",
     "integrations",
     "platform",
+    "assistant",
   ].includes(section);
   // The rail's Admin link opens the first Administration tab.
   const [adminHome, adminLabel] =
@@ -650,6 +653,7 @@ function TenantWorkspace(
     "audit",
     "integrations",
     "platform",
+    "assistant",
   ].includes(props.section);
   const subnav = adminSection ? (
     <nav className="tabbar" aria-label="Administration">
@@ -686,6 +690,8 @@ function TenantWorkspace(
     <Administration {...scope} />
   ) : props.section === "integrations" ? (
     <Integrations {...scope} />
+  ) : props.section === "assistant" ? (
+    <AssistantProblems scope={scope} />
   ) : props.section === "alerts" ? (
     <Alerts {...scope} id={props.id} />
   ) : !hidden &&
