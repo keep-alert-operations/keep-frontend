@@ -5,6 +5,7 @@
  */
 import type { AnswerAction, Block, Ref, Segment, Step } from "@/lib/assistant";
 import { RelativeTime } from "../page";
+import { MemoryReceipt, type ReceiptHandlers } from "./known";
 
 const REF_PATHS: Record<string, string> = {
   alert: "alerts",
@@ -121,8 +122,15 @@ export const ErrorIcon = ({ size = 16 }: { size?: number }) => (
   </svg>
 );
 
-/** What the assistant did in a turn, one line per step. */
-export function Steps({ steps }: { steps: Step[] }) {
+/** What the assistant did in a turn, one line per step. `onKnown` opens what
+ * the assistant knows about the user (REV-82). */
+export function Steps({
+  steps,
+  onKnown,
+}: {
+  steps: Step[];
+  onKnown: () => void;
+}) {
   if (!steps.length) return null;
   return (
     <ul className="ai-steps">
@@ -154,6 +162,13 @@ export function Steps({ steps }: { steps: Step[] }) {
                   {" "}
                   <code>{step.detail}</code>
                 </>
+              ) : step.detail_kind === "memory" ? (
+                <>
+                  :{" "}
+                  <button type="button" className="cel-link" onClick={onKnown}>
+                    {step.detail}
+                  </button>
+                </>
               ) : (
                 <> · {step.detail}</>
               ))}
@@ -184,6 +199,8 @@ export interface AnswerActions {
   busy?: boolean;
   /** A user message follows the answer, so its replies are gone. */
   answered?: boolean;
+  /** Undo for the receipts in this answer (REV-82). */
+  receipts?: ReceiptHandlers;
 }
 
 /** Severity names a reply can be: v2 alerts, incidents and Global's v1. */
@@ -408,6 +425,14 @@ export function Blocks({
                 key={index}
                 actions={block.items ?? []}
                 handlers={handlers}
+              />
+            );
+          case "memory":
+            return (
+              <MemoryReceipt
+                key={block.id}
+                block={block}
+                handlers={handlers.receipts}
               />
             );
           default:

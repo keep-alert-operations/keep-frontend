@@ -23,6 +23,7 @@ import {
   proposalPath,
   readChat,
   sendMessage,
+  undoMemory,
   type AnswerAction,
   type CancelReason,
   type ChatSummary,
@@ -34,6 +35,7 @@ import {
 } from "@/lib/assistant";
 import { announceCommand } from "@/lib/hooks";
 import { Icon } from "../icons";
+import { useConfirm } from "../page";
 import { ErrorNotice } from "../ui";
 import type { AssistantController, Revisions } from "./context";
 import {
@@ -45,6 +47,7 @@ import {
   type Links,
 } from "./answer";
 import { ChangeCard, type CardOperation } from "./change-card";
+import { KnownView } from "./known";
 
 interface Turn {
   key: string;
@@ -458,7 +461,7 @@ export function AssistantPanel({
   selectedIds.current = screen.context.selected_alert_ids;
   const links: Links = { tenantId, navigate };
 
-  const [view, setView] = useState<"chat" | "history">(
+  const [view, setView] = useState<"chat" | "history" | "known">(
     controller.startWithHistory && controller.open ? "history" : "chat",
   );
   const [chatId, setChatId] = useState<string>();
@@ -477,11 +480,16 @@ export function AssistantPanel({
   const [query, setQuery] = useState("");
   const [cardBusy, setCardBusy] = useState<Record<string, CardOperation>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, unknown>>({});
+  const [undoing, setUndoing] = useState<string>();
+  const [undoErrors, setUndoErrors] = useState<Record<string, unknown>>({});
+  const [confirmation, confirm] = useConfirm();
 
   const chatRef = useRef<string | undefined>(undefined);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
   const turnRef = useRef<Turn | null>(null);
+  // The open chat must be read again once the running turn ends.
+  const reread = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const stopped = useRef(false);
   const createCommand = useRef<string | null>(null);
@@ -498,6 +506,7 @@ export function AssistantPanel({
   // Where the caret goes once a recalled message is in the box.
   const caret = useRef<number | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const inputId = useId(),
     hintId = useId(),
@@ -511,11 +520,16 @@ export function AssistantPanel({
     };
   }, []);
 
-  // Opening the panel moves focus to the composer (or the chat search).
+  // Opening the panel moves focus to the composer, the chat search or Back.
   useEffect(() => {
     if (!controller.focusRequest) return;
     const timer = setTimeout(() => {
-      (view === "history" ? search.current : input.current)?.focus();
+      (view === "history"
+        ? search.current
+        : view === "known"
+          ? back.current
+          : input.current
+      )?.focus();
     }, 0);
     return () => clearTimeout(timer);
     // Only a new request moves focus, not a change of view.
@@ -586,6 +600,7 @@ export function AssistantPanel({
     setNotices([]);
     setCardBusy({});
     setCardErrors({});
+    setUndoErrors({});
     setOpenError(undefined);
   }
   function newChat() {
@@ -597,7 +612,9 @@ export function AssistantPanel({
     try {
       const chat = await readChat(tenantId, id);
       if (!alive.current || chatRef.current !== id) return;
-      setMessages(Array.isArray(chat.messages) ? chat.messages : []);
+      // A running turn's own messages may be missing from what was read.
+      if (turnRef.current) reread.current = true;
+      else setMessages(Array.isArray(chat.messages) ? chat.messages : []);
       putProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
     } catch {
       /* The log keeps what it showed; the next action rereads. */
@@ -796,8 +813,16 @@ export function AssistantPanel({
       };
       setNotices((list) => [...list, notice]);
     }
-    if (chat && (truncated || failed?.code === "cut_off" || stopped.current))
+    if (
+      chat &&
+      (truncated ||
+        failed?.code === "cut_off" ||
+        stopped.current ||
+        reread.current)
+    ) {
+      reread.current = false;
       void refresh(chat);
+    }
   }
 
   async function command(
@@ -873,6 +898,54 @@ export function AssistantPanel({
     }
   }
 
+  /** Undo one change to what the assistant knows, from its receipt (REV-82). */
+  async function undoChange(messageId: string, changeId: string) {
+    if (undoing) return;
+    const commandId = actionIds.current.get(changeId) ?? crypto.randomUUID();
+    actionIds.current.set(changeId, commandId);
+    setUndoing(changeId);
+    setUndoErrors((value) => ({ ...value, [changeId]: undefined }));
+    try {
+      await undoMemory(tenantId, messageId, changeId, commandId, csrf);
+      actionIds.current.delete(changeId);
+      if (!alive.current) return;
+      setMessages((list) =>
+        list.map((item) =>
+          item.id === messageId
+            ? {
+                ...item,
+                blocks: item.blocks?.map((block) =>
+                  block.kind === "memory" && block.id === changeId
+                    ? { ...block, state: "undone" as const }
+                    : block,
+                ),
+              }
+            : item,
+        ),
+      );
+      input.current?.focus();
+    } catch (failure) {
+      if (!outcomeUnknown(failure)) actionIds.current.delete(changeId);
+      if (alive.current)
+        setUndoErrors((value) => ({ ...value, [changeId]: failure }));
+    } finally {
+      if (alive.current) setUndoing(undefined);
+    }
+  }
+  function showKnown() {
+    setView("known");
+    setTimeout(() => back.current?.focus(), 0);
+  }
+  /** Clear everything blanked what the open chat showed of it (REV-82). */
+  function cleared() {
+    if (turnRef.current) reread.current = true;
+    else if (chatRef.current) void refresh(chatRef.current);
+  }
+  function showChat() {
+    setView("chat");
+    setTimeout(() => input.current?.focus(), 0);
+  }
+
   function onAction(action: AnswerAction) {
     if (action.kind === "show_in_feed")
       controller.showInFeed(action.cel, action.include_suppressed);
@@ -921,7 +994,15 @@ export function AssistantPanel({
   }
 
   const handlers = { onAction, busy: Boolean(turn) };
-  const answeredHandlers = { ...handlers, answered: true };
+  const answerHandlers = (item: Message, answered: boolean) => ({
+    ...handlers,
+    answered,
+    receipts: {
+      undo: (changeId: string) => void undoChange(item.id, changeId),
+      busy: undoing,
+      errors: undoErrors,
+    },
+  });
   // Answers before the newest user message have been answered, so they keep
   // no replies; a turn not stored yet follows every message in the log.
   const asked =
@@ -967,7 +1048,7 @@ export function AssistantPanel({
             unsent={!notice.resend}
           />
         )}
-        {notice.steps && <Steps steps={notice.steps} />}
+        {notice.steps && <Steps steps={notice.steps} onKnown={showKnown} />}
         {notice.code === "stopped" ? (
           <p className="ai-note">Stopped. Finished steps are kept.</p>
         ) : (
@@ -1012,356 +1093,386 @@ export function AssistantPanel({
   );
 
   return (
-    <aside
-      id="assistant"
-      role="complementary"
-      aria-label="Assistant"
-      className={`asst ${controller.docked ? "asst-docked" : "asst-overlay"}`}
-      hidden={!controller.open}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        event.preventDefault();
-        controller.close();
-      }}
-    >
-      <div className="asst-h">
-        {view === "history" && (
+    <>
+      <aside
+        id="assistant"
+        role="complementary"
+        aria-label="Assistant"
+        className={`asst ${controller.docked ? "asst-docked" : "asst-overlay"}`}
+        hidden={!controller.open}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          controller.close();
+        }}
+      >
+        <div className="asst-h">
+          {view !== "chat" && (
+            <button
+              type="button"
+              ref={back}
+              className="ai-ib"
+              aria-label="Back to the chat"
+              onClick={showChat}
+            >
+              {ib("M15 18l-6-6 6-6")}
+            </button>
+          )}
+          <h2>
+            {view === "history"
+              ? "Your chats"
+              : view === "known"
+                ? "What I know about you"
+                : "Assistant"}
+          </h2>
+          {view !== "known" && <span className="role-chip">{roleLabel}</span>}
+          <span className="asst-gap" />
           <button
             type="button"
             className="ai-ib"
-            aria-label="Back to the chat"
+            aria-label="What I know about you"
+            aria-pressed={view === "known"}
+            title="What I know about you"
+            onClick={showKnown}
+          >
+            {ib("M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0")}
+          </button>
+          <button
+            type="button"
+            className="ai-ib"
+            aria-label="Your chats from the last 30 days"
+            aria-pressed={view === "history"}
+            title="Your chats (30 days)"
             onClick={() => {
-              setView("chat");
-              setTimeout(() => input.current?.focus(), 0);
+              setView("history");
+              setTimeout(() => search.current?.focus(), 0);
             }}
           >
-            {ib("M15 18l-6-6 6-6")}
+            {ib("M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2")}
           </button>
-        )}
-        <h2>{view === "history" ? "Your chats" : "Assistant"}</h2>
-        <span className="role-chip">{roleLabel}</span>
-        <span className="asst-gap" />
-        <button
-          type="button"
-          className="ai-ib"
-          aria-label="Your chats from the last 30 days"
-          aria-pressed={view === "history"}
-          title="Your chats (30 days)"
-          onClick={() => {
-            setView("history");
-            setTimeout(() => search.current?.focus(), 0);
-          }}
-        >
-          {ib("M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2")}
-        </button>
-        <button
-          type="button"
-          className="ai-ib"
-          aria-label="New chat"
-          title="New chat"
-          onClick={newChat}
-        >
-          {ib("M12 5v14M5 12h14")}
-        </button>
-        <button
-          type="button"
-          className="ai-ib"
-          aria-label="Close the assistant"
-          title="Close (Esc)"
-          onClick={controller.close}
-        >
-          {ib("M6 6l12 12M18 6L6 18")}
-        </button>
-      </div>
-      {view === "chat" && (
-        <div className="asst-ctx">
-          {ib(
-            "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-          )}
-          <span className="asst-ctx-l" title={screen.label}>
-            Sees your screen: <b>{screen.label}</b>
-            {screen.detail ? ` ${screen.detail}` : ""}
-          </span>
-          {screen.selected > 0 && (
-            <span className="ai-chip new">{screen.selected} selected</span>
-          )}
+          <button
+            type="button"
+            className="ai-ib"
+            aria-label="New chat"
+            title="New chat"
+            onClick={newChat}
+          >
+            {ib("M12 5v14M5 12h14")}
+          </button>
+          <button
+            type="button"
+            className="ai-ib"
+            aria-label="Close the assistant"
+            title="Close (Esc)"
+            onClick={controller.close}
+          >
+            {ib("M6 6l12 12M18 6L6 18")}
+          </button>
         </div>
-      )}
-      {view === "history" ? (
-        <div className="ai-log ai-hist" ref={log}>
-          <div className="ai-search">
-            <Icon name="search" size={14} />
-            <label className="sr-only" htmlFor={searchId}>
-              Search your chats
-            </label>
-            <input
-              id={searchId}
-              ref={search}
-              className="inp"
-              placeholder="Search your chats"
-              value={query}
-              maxLength={200}
-              onChange={(event) => setQuery(event.target.value)}
-            />
+        {view === "chat" && (
+          <div className="asst-ctx">
+            {ib(
+              "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+            )}
+            <span className="asst-ctx-l" title={screen.label}>
+              Sees your screen: <b>{screen.label}</b>
+              {screen.detail ? ` ${screen.detail}` : ""}
+            </span>
+            {screen.selected > 0 && (
+              <span className="ai-chip new">{screen.selected} selected</span>
+            )}
           </div>
-          {chats.loading && !chats.data && (
-            <p className="ai-note" role="status">
-              Loading your chats…
-            </p>
-          )}
-          {Boolean(chats.error) && (
-            <div className="ai-hist-err">
-              <ErrorNotice error={chats.error} />
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void loadChats()}
-              >
-                Try again
-              </button>
+        )}
+        {view === "known" ? (
+          <KnownView
+            tenantId={tenantId}
+            tenantName={tenant.name}
+            csrf={csrf}
+            version={`${controller.open}:${messages.length}`}
+            confirm={confirm}
+            onCleared={cleared}
+          />
+        ) : view === "history" ? (
+          <div className="ai-log ai-hist" ref={log}>
+            <div className="ai-search">
+              <Icon name="search" size={14} />
+              <label className="sr-only" htmlFor={searchId}>
+                Search your chats
+              </label>
+              <input
+                id={searchId}
+                ref={search}
+                className="inp"
+                placeholder="Search your chats"
+                value={query}
+                maxLength={200}
+                onChange={(event) => setQuery(event.target.value)}
+              />
             </div>
-          )}
-          {chats.data && !filtered.length && (
-            <p className="ai-note">
-              {query.trim()
-                ? "No chats match."
-                : "No chats in the last 30 days."}
-            </p>
-          )}
-          {filtered.length > 0 && (
-            <ul className="hist" aria-label="Your chats">
-              {filtered.map((chat) => (
-                <li key={chat.id}>
-                  <button
-                    type="button"
-                    aria-current={chat.id === chatId ? "true" : undefined}
-                    onClick={() => void openChat(chat.id)}
-                  >
-                    <span className="hist-t">{chat.title}</span>
-                    <span className="hist-m">
-                      {chatWhen(chat.updated_at)} <ChatChip chat={chat} />
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="ai-note ai-fine">
-            Only you can see your chats. A chat is hidden 30 days after its last
-            activity.
-          </p>
-        </div>
-      ) : (
-        <div
-          className="ai-log"
-          ref={log}
-          aria-live="polite"
-          aria-busy={Boolean(turn) || opening}
-        >
-          {opening && (
-            <p className="ai-note" role="status">
-              Opening the chat…
-            </p>
-          )}
-          {Boolean(openError) && (
-            <div className="ai-rcpt err" role="alert">
-              <ErrorIcon />
-              <div>
-                <b>The chat couldn&apos;t be opened</b>
-                {errorText(openError)}
+            {chats.loading && !chats.data && (
+              <p className="ai-note" role="status">
+                Loading your chats…
+              </p>
+            )}
+            {Boolean(chats.error) && (
+              <div className="ai-hist-err">
+                <ErrorNotice error={chats.error} />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void loadChats()}
+                >
+                  Try again
+                </button>
               </div>
-            </div>
-          )}
-          {empty && (
-            <>
-              <div className="ai-empty">
-                <p className="ai-p ai-hello">
-                  What do you need in {tenant.name}?
-                </p>
-                <p className="ai-p ai-muted">
-                  {viewer
-                    ? "Ask about alerts, incidents, presets, dashboards or maintenance. I find things and explain them, with links so you can check."
-                    : "Ask about alerts, incidents, presets, dashboards or maintenance, or tell me what to change. Every change waits for your approval."}
-                </p>
-                {viewer && (
-                  <p className="ai-note">
-                    You have view access in {tenant.name}, so changes need
-                    someone with edit access.
-                  </p>
-                )}
-              </div>
-              {suggestions.length > 0 && (
-                <div className="ai-sugs">
-                  <span className="ai-sugs-l">
-                    {screen.selected === 0
-                      ? "For this view"
-                      : screen.selected === 1
-                        ? "For the selected alert"
-                        : `For the ${screen.selected} selected alerts`}
-                  </span>
-                  {suggestions.map((item) => (
+            )}
+            {chats.data && !filtered.length && (
+              <p className="ai-note">
+                {query.trim()
+                  ? "No chats match."
+                  : "No chats in the last 30 days."}
+              </p>
+            )}
+            {filtered.length > 0 && (
+              <ul className="hist" aria-label="Your chats">
+                {filtered.map((chat) => (
+                  <li key={chat.id}>
                     <button
-                      key={item.text}
                       type="button"
-                      className="ai-sug"
-                      onClick={() => void send(item.text)}
+                      aria-current={chat.id === chatId ? "true" : undefined}
+                      onClick={() => void openChat(chat.id)}
                     >
-                      <svg
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M5 12h14M13 6l6 6-6 6" />
-                      </svg>
-                      {item.text}
+                      <span className="hist-t">{chat.title}</span>
+                      <span className="hist-m">
+                        {chatWhen(chat.updated_at)} <ChatChip chat={chat} />
+                      </span>
                     </button>
-                  ))}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="ai-note ai-fine">
+              No other user can open your chats. Keep reviews them
+              automatically, to list what the assistant should do better and to
+              learn how you work. A chat is hidden 30 days after its last
+              activity.
+            </p>
+          </div>
+        ) : (
+          <div
+            className="ai-log"
+            ref={log}
+            aria-live="polite"
+            aria-busy={Boolean(turn) || opening}
+          >
+            {opening && (
+              <p className="ai-note" role="status">
+                Opening the chat…
+              </p>
+            )}
+            {Boolean(openError) && (
+              <div className="ai-rcpt err" role="alert">
+                <ErrorIcon />
+                <div>
+                  <b>The chat couldn&apos;t be opened</b>
+                  {errorText(openError)}
                 </div>
-              )}
-            </>
-          )}
-          {noticesAfter("")}
-          {messages.map((item, index) => (
-            <Fragment key={item.id}>
-              {item.role === "user" ? (
-                <Mine text={item.text} selected={item.selected_alerts} />
-              ) : (
-                <div className="ai-msg">
-                  <Steps steps={item.steps ?? []} />
-                  <Blocks
-                    blocks={item.blocks ?? []}
-                    links={links}
-                    handlers={index < asked ? answeredHandlers : handlers}
-                  />
-                </div>
-              )}
-              {proposals
-                .filter((proposal) => proposal.message_id === item.id)
-                .map(card)}
-              {noticesAfter(item.id)}
-            </Fragment>
-          ))}
-          {proposals
-            .filter((proposal) => !known.has(proposal.message_id))
-            .map(card)}
-          {notices
-            .filter((notice) => notice.after && !known.has(notice.after))
-            .map(noticeView)}
-          {turn && (
-            <div className="ai-turn">
-              {!turn.stored && (
-                <Mine text={turn.text} selected={turn.selected} />
-              )}
-              {!turn.answered && (
-                <>
-                  <Steps steps={turn.steps} />
-                  {!turn.steps.some((step) => step.state === "running") && (
-                    <p className="ai-step" role="status">
-                      <span className="ai-spin" aria-hidden="true" />
-                      <span>Working…</span>
+              </div>
+            )}
+            {empty && (
+              <>
+                <div className="ai-empty">
+                  <p className="ai-p ai-hello">
+                    What do you need in {tenant.name}?
+                  </p>
+                  <p className="ai-p ai-muted">
+                    {viewer
+                      ? "Ask about alerts, incidents, presets, dashboards or maintenance. I find things and explain them, with links so you can check."
+                      : "Ask about alerts, incidents, presets, dashboards or maintenance, or tell me what to change. Every change waits for your approval."}
+                  </p>
+                  {viewer && (
+                    <p className="ai-note">
+                      You have view access in {tenant.name}, so changes need
+                      someone with edit access.
                     </p>
                   )}
-                  <div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        stopped.current = true;
-                        abortRef.current?.abort();
-                      }}
-                    >
-                      Stop
-                    </button>
+                </div>
+                {suggestions.length > 0 && (
+                  <div className="ai-sugs">
+                    <span className="ai-sugs-l">
+                      {screen.selected === 0
+                        ? "For this view"
+                        : screen.selected === 1
+                          ? "For the selected alert"
+                          : `For the ${screen.selected} selected alerts`}
+                    </span>
+                    {suggestions.map((item) => (
+                      <button
+                        key={item.text}
+                        type="button"
+                        className="ai-sug"
+                        onClick={() => void send(item.text)}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M5 12h14M13 6l6 6-6 6" />
+                        </svg>
+                        {item.text}
+                      </button>
+                    ))}
                   </div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {view === "chat" && (
-        <div className="ai-comp">
-          <div className="ai-box">
-            <label className="sr-only" htmlFor={inputId}>
-              Message the assistant
-            </label>
-            <textarea
-              id={inputId}
-              ref={input}
-              rows={2}
-              maxLength={MAX_MESSAGE}
-              value={draft}
-              aria-describedby={hintId}
-              placeholder={
-                viewer
-                  ? `Ask about ${tenant.name}…`
-                  : "Ask, or tell Keep what to change…"
-              }
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault();
-                  submit();
-                } else if (
-                  (event.key === "ArrowUp" || event.key === "ArrowDown") &&
-                  !event.shiftKey &&
-                  !event.altKey &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  !event.nativeEvent.isComposing &&
-                  walk(event.currentTarget, event.key === "ArrowUp")
-                )
-                  event.preventDefault();
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-sm btn-p ai-send"
-              aria-label="Send"
-              disabled={Boolean(turn) || !draft.trim()}
-              onClick={submit}
-            >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 19V5M5 12l7-7 7 7" />
-              </svg>
-            </button>
-          </div>
-          <p className="ai-hint" id={hintId}>
-            <span>
-              {turn
-                ? "Working on your message. You can type the next one."
-                : viewer
-                  ? "View access: I can find and explain, not change."
-                  : "Changes wait for your approval. Answers can be wrong; check them."}
-            </span>
-            {draft.length > MAX_MESSAGE - 400 && (
-              <span className="ai-count">
-                {draft.length.toLocaleString()} / {MAX_MESSAGE.toLocaleString()}
-              </span>
+                )}
+              </>
             )}
-          </p>
-        </div>
-      )}
-    </aside>
+            {noticesAfter("")}
+            {messages.map((item, index) => (
+              <Fragment key={item.id}>
+                {item.role === "user" ? (
+                  <Mine text={item.text} selected={item.selected_alerts} />
+                ) : (
+                  <div className="ai-msg">
+                    <Steps steps={item.steps ?? []} onKnown={showKnown} />
+                    <Blocks
+                      blocks={item.blocks ?? []}
+                      links={links}
+                      handlers={answerHandlers(item, index < asked)}
+                    />
+                  </div>
+                )}
+                {proposals
+                  .filter((proposal) => proposal.message_id === item.id)
+                  .map(card)}
+                {noticesAfter(item.id)}
+              </Fragment>
+            ))}
+            {proposals
+              .filter((proposal) => !known.has(proposal.message_id))
+              .map(card)}
+            {notices
+              .filter((notice) => notice.after && !known.has(notice.after))
+              .map(noticeView)}
+            {turn && (
+              <div className="ai-turn">
+                {!turn.stored && (
+                  <Mine text={turn.text} selected={turn.selected} />
+                )}
+                {!turn.answered && (
+                  <>
+                    <Steps steps={turn.steps} onKnown={showKnown} />
+                    {!turn.steps.some((step) => step.state === "running") && (
+                      <p className="ai-step" role="status">
+                        <span className="ai-spin" aria-hidden="true" />
+                        <span>Working…</span>
+                      </p>
+                    )}
+                    <div>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          stopped.current = true;
+                          abortRef.current?.abort();
+                        }}
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {view === "chat" && (
+          <div className="ai-comp">
+            <div className="ai-box">
+              <label className="sr-only" htmlFor={inputId}>
+                Message the assistant
+              </label>
+              <textarea
+                id={inputId}
+                ref={input}
+                rows={2}
+                maxLength={MAX_MESSAGE}
+                value={draft}
+                aria-describedby={hintId}
+                placeholder={
+                  viewer
+                    ? `Ask about ${tenant.name}…`
+                    : "Ask, or tell Keep what to change…"
+                }
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    submit();
+                  } else if (
+                    (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                    !event.shiftKey &&
+                    !event.altKey &&
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    !event.nativeEvent.isComposing &&
+                    walk(event.currentTarget, event.key === "ArrowUp")
+                  )
+                    event.preventDefault();
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-p ai-send"
+                aria-label="Send"
+                disabled={Boolean(turn) || !draft.trim()}
+                onClick={submit}
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
+            <p className="ai-hint" id={hintId}>
+              <span>
+                {turn
+                  ? "Working on your message. You can type the next one."
+                  : viewer
+                    ? "View access: I can find and explain, not change."
+                    : "Changes wait for your approval. Answers can be wrong; check them."}
+              </span>
+              {draft.length > MAX_MESSAGE - 400 && (
+                <span className="ai-count">
+                  {draft.length.toLocaleString()} /{" "}
+                  {MAX_MESSAGE.toLocaleString()}
+                </span>
+              )}
+            </p>
+          </div>
+        )}
+      </aside>
+      {/* Outside the panel, whose Escape key closes it. */}
+      {confirmation}
+    </>
   );
 }

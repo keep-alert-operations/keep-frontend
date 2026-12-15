@@ -58,13 +58,39 @@ export type Block =
       matches?: number | string;
     }
   | { kind: "timeline"; items: { at: string; text: string }[] }
-  | { kind: "actions"; items: AnswerAction[] };
+  | { kind: "actions"; items: AnswerAction[] }
+  | MemoryBlock;
+/** The receipt of one change to what the assistant knows (REV-82). */
+export interface MemoryBlock {
+  kind: "memory";
+  id: string;
+  action: "remembered" | "changed" | "forgotten" | "not_saved";
+  /** Absent when nothing was saved; `cleared` receipts have no name or text. */
+  state?: "saved" | "undone" | "cleared";
+  name?: string;
+  /** Follows the name; for `not_saved`, why nothing was saved. */
+  text?: string;
+}
+/** One thing the assistant knows about the user (REV-82). */
+export interface MemoryItem {
+  id: string;
+  area: "words" | "usual" | "style";
+  name: string;
+  text: string;
+  /** The whole text, when `text` is shortened. */
+  full?: string;
+  source: "told" | "learned";
+  chats: number;
+  last_used_at: string;
+  updated_at: string;
+}
 export interface Step {
   id: string;
   state: "running" | "done" | "failed";
   label: string;
   detail?: string;
-  detail_kind?: "cel" | "text";
+  /** `memory` is what the assistant knew and used (REV-82). */
+  detail_kind?: "cel" | "text" | "memory";
 }
 export interface Message {
   id: string;
@@ -311,6 +337,51 @@ export async function proposalCommand(
     },
   );
 }
+
+export async function readMemory(tenantId: string, signal?: AbortSignal) {
+  return (
+    await request<{ items: MemoryItem[] }>(`${base(tenantId)}/memory`, {
+      signal,
+    })
+  ).data.items;
+}
+const memoryCommand = (
+  tenantId: string,
+  path: string,
+  csrf: string,
+  body: Record<string, string>,
+) =>
+  request<unknown>(`${base(tenantId)}/memory/${path}`, {
+    method: "POST",
+    csrf,
+    body,
+  });
+export const forgetMemory = (
+  tenantId: string,
+  itemId: string,
+  commandId: string,
+  csrf: string,
+) =>
+  memoryCommand(tenantId, `${encodeURIComponent(itemId)}/forget`, csrf, {
+    command_id: commandId,
+  });
+export const clearMemory = (
+  tenantId: string,
+  commandId: string,
+  csrf: string,
+) => memoryCommand(tenantId, "clear", csrf, { command_id: commandId });
+export const undoMemory = (
+  tenantId: string,
+  messageId: string,
+  changeId: string,
+  commandId: string,
+  csrf: string,
+) =>
+  memoryCommand(tenantId, "undo", csrf, {
+    command_id: commandId,
+    message_id: messageId,
+    change_id: changeId,
+  });
 
 export interface TurnHandlers {
   /**

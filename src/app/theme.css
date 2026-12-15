@@ -1,9 +1,11 @@
 /*
  * Ocean palette. Every colour in the feature styles resolves to one of these
  * semantic roles, defined once for light (the default) and once for dark.
+ * The picture view of the assistant's problems is light in both themes.
  * Text roles meet 4.5:1 on the surfaces they are used on in both themes.
  */
-:root {
+:root,
+.ap-pic {
   color-scheme: light;
   accent-color: var(--primary);
 

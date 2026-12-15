@@ -755,3 +755,171 @@ select.adm-tenant-select {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Assistant problems (REV-82; assistant 15) */
+.g-ap {
+  grid-template-columns:
+    42px minmax(0, 1fr) minmax(0, 1fr)
+    148px 48px 48px 92px 168px;
+  column-gap: 20px;
+}
+.g-ap.ap-row {
+  align-items: start;
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+.ap-table:focus {
+  outline: none;
+}
+.ap-text {
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ap-need {
+  color: var(--ink-soft);
+}
+.ap-text .notice {
+  margin-top: 8px;
+}
+.ap-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+  color: var(--subtle);
+  font-size: 12px;
+}
+.ap-meta .chip {
+  height: 20px;
+}
+.ap-cell {
+  padding-top: 1px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ap-num {
+  text-align: right;
+}
+.ap-row .adm-row-actions {
+  margin-top: -3px;
+}
+.ap-reviewed {
+  color: var(--subtle);
+  font-size: 12.5px;
+}
+.ap-failed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ap-failed .notice {
+  flex: 1;
+}
+/* A narrower window tightens the columns. Beside the docked assistant or
+   narrower still, the table scrolls sideways, so both texts stay readable. */
+.ap-table {
+  overflow-x: auto;
+}
+.g-ap {
+  min-width: 900px;
+}
+@media (max-width: 1399px) {
+  .g-ap {
+    grid-template-columns:
+      42px minmax(0, 1fr) minmax(0, 1fr)
+      110px 40px 40px 84px 168px;
+    column-gap: 14px;
+  }
+}
+
+/* Picture view: plain pages for a readable photo, in the light colours */
+.ap-pic {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+}
+.ap-pic[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ap-pic p {
+  margin: 0;
+}
+.ap-pic-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 28px;
+  padding: 22px 36px 0;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ap-pic-head h1 {
+  flex: 1 0 auto;
+  max-width: 100%;
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+}
+.ap-pic .ap-pic-lead {
+  padding: 6px 36px 14px;
+  border-bottom: 2px solid var(--text);
+  font-size: 18px;
+}
+.ap-pic .ap-pic-note {
+  padding: 24px 36px;
+  font-size: 18px;
+}
+.ap-pic-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 36px;
+  overflow: auto;
+  list-style: none;
+}
+.ap-pic-item {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-hover);
+  overflow-wrap: anywhere;
+}
+.ap-pic-item:last-child {
+  border-bottom: 0;
+}
+.ap-pic-no {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.33;
+}
+.ap-pic-item p {
+  font-size: 21px;
+  line-height: 1.4;
+}
+.ap-pic-item p b {
+  font-weight: 600;
+}
+.ap-pic-item .ap-pic-facts {
+  color: var(--ink-soft);
+  font-size: 18px;
+}
+.ap-pic-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 36px;
+  border-top: 1px solid var(--border);
+}

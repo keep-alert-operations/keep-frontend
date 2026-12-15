@@ -210,6 +210,7 @@ const SECTIONS: Record<string, ContextSection> = {
   audit: "admin",
   integrations: "admin",
   platform: "admin",
+  assistant: "admin",
 };
 const ID_FIELDS: Record<string, keyof ScreenContext> = {
   alerts: "alert_id",
