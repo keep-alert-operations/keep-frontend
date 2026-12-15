@@ -1168,14 +1168,31 @@ const period = knownItem("k-period", {
   text: " when you give no time",
   last_used_at: new Date(Date.now() - 21 * 86400000).toISOString(),
 });
+// As long as a note may be, with a part that has no place to break.
+const longNote = `“${"I hand over to the day team at 7. ".repeat(4)}${"x".repeat(64)}”`;
+const notes = [
+  knownItem("k-lassie", {
+    area: "notes",
+    name: "“call me lassie from now on”",
+    text: "",
+    source: "told",
+  }),
+  knownItem("k-long", {
+    area: "notes",
+    name: longNote,
+    text: "",
+    source: "told",
+  }),
+];
 const knownButton = (page: import("@playwright/test").Page) =>
   panel(page).getByRole("button", { name: "What I know about you" });
 
 /**
- * Requirements: REV-82; assistant 5, 13. The person button lists what the
- * assistant knows, by kind and with where it came from; one item is
- * forgotten at once, and Clear everything asks first. Escape in that question
- * keeps the panel. Another tenant has its own list.
+ * Requirements: REV-82; REV-83; assistant 5, 13. The person button lists what
+ * the assistant knows, by kind and with where it came from; one item is
+ * forgotten at once, and Clear everything asks first. A long note stays inside
+ * a phone's width. Escape in that question keeps the panel. Another tenant has
+ * its own list.
  */
 test("what the assistant knows can be read, forgotten and cleared", async ({
   page,
@@ -1184,7 +1201,11 @@ test("what the assistant knows can be read, forgotten and cleared", async ({
   const recorded = await setup(page, {
     second: true,
     memory: (id) =>
-      fails ? "error" : id === otherTenant ? [] : [services, prod, period],
+      fails
+        ? "error"
+        : id === otherTenant
+          ? []
+          : [services, prod, period, ...notes],
   });
   await page.goto(feed);
   await tile(page).click();
@@ -1214,8 +1235,33 @@ test("what the assistant knows can be read, forgotten and cleared", async ({
     panel(page).getByText("Forgotten. I won’t learn that one again."),
   ).toBeFocused();
   await expect(words.getByRole("listitem")).toHaveCount(1);
+
+  const told = panel(page).getByRole("list", {
+    name: "Other things you asked me to remember",
+  });
+  await expect(told.getByRole("listitem")).toHaveText([
+    "“call me lassie from now on”You told me, today",
+    `${longNote}You told me, today`,
+  ]);
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(
+    await told.evaluate((list) => list.scrollWidth - list.clientWidth),
+  ).toBe(0);
+  await expect(
+    told.getByRole("button", { name: `Forget ${longNote}` }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize(size);
+  await told
+    .getByRole("button", { name: "Forget “call me lassie from now on”" })
+    .click();
+  await expect(
+    panel(page).getByText("Forgotten.", { exact: true }),
+  ).toBeFocused();
+  await expect(told.getByRole("listitem")).toHaveCount(1);
   expect(recorded.memory.map((item) => item.path)).toEqual([
     "/memory/k-prod/forget",
+    "/memory/k-lassie/forget",
   ]);
 
   const clear = panel(page).getByRole("button", { name: "Clear everything" });
