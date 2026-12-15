@@ -858,13 +858,17 @@ select.adm-tenant-select {
 }
 .ap-pic-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 28px;
+  gap: 0 28px;
   padding: 22px 36px 0;
   font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .ap-pic-head h1 {
-  flex: 1;
+  flex: 1 0 auto;
+  max-width: 100%;
   margin: 0;
   font-size: 26px;
   font-weight: 600;

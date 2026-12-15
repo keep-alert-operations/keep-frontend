@@ -33,6 +33,8 @@ interface Server {
   problems: Problem[];
   service: { state: string; last_review_at: string | null };
   size: number;
+  build: string;
+  model: string;
   fail: boolean;
   /** Changes are stored, but their answer is lost. */
   lost: boolean;
@@ -47,6 +49,8 @@ async function setup(page: Page, problems: Problem[], superAdmin = true) {
     problems,
     service: { state: "running", last_review_at: ago(0.07) },
     size: 50,
+    build: "5f2c9e1",
+    model: "local-model-32b",
     fail: false,
     lost: false,
     expired: false,
@@ -118,8 +122,8 @@ async function setup(page: Page, problems: Problem[], superAdmin = true) {
             ),
           },
           service: { ...server.service, chats_waiting: "0" },
-          build: "5f2c9e1",
-          model: "local-model-32b",
+          build: server.build,
+          model: server.model,
         },
       },
     });
@@ -386,8 +390,12 @@ for (const size of [
       ),
     );
     server.size = 4;
+    // The path of a model in a private registry, and a full commit hash.
+    server.model =
+      "/mnt/models/mistralai/Mistral-Small-3.2-24B-Instruct-2506-awq";
+    server.build = "0b8f9cb2282cdec7715f597b5ba50ad813267d48";
     await page.setViewportSize(size);
-    await page.emulateMedia({ colorScheme: "dark" });
+    await page.addInitScript(() => localStorage.setItem("keep-theme", "dark"));
     await page.goto(address);
     await expect(rows(page)).toHaveCount(4);
     const opener = page.getByRole("button", { name: "Picture view" });
@@ -397,8 +405,14 @@ for (const size of [
       "Keep assistant: 9 open problems",
     );
     await expect(picture).toContainText(
-      "15 December 2026Keep API build 5f2c9e1, model local-model-32b",
+      `15 December 2026Keep API build ${server.build}, model ${server.model}`,
     );
+    // The title keeps its line, however long the build and the model are.
+    expect(
+      await picture
+        .getByRole("heading", { level: 1 })
+        .evaluate((title) => title.getBoundingClientRect().height),
+    ).toBeLessThan(50);
     await expect(picture).toHaveCSS("background-color", "rgb(255, 255, 255)");
     const list = picture.getByRole("list");
     const next = picture.getByRole("button", { name: "Next page" });

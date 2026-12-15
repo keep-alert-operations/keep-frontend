@@ -575,8 +575,11 @@ function PictureView({
         </h1>
         {loaded && (
           <>
+            {/* While measuring, the widest it can get: the header's height is
+                part of what is measured. */}
             <span>
-              Page {page + 1} of {pages}
+              Page {starts ? page + 1 : problems.length} of{" "}
+              {starts ? starts.length : problems.length}
             </span>
             <span>{day(Date.now(), true)}</span>
             {about.length > 0 && <span>{about.join(", ")}</span>}
