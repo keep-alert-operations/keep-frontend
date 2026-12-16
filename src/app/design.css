@@ -996,6 +996,7 @@ textarea.inp {
   font-size: 16px;
   font-weight: 600;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .dlg p {
   margin: 0;

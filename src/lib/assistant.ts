@@ -253,6 +253,7 @@ export class AssistantError extends ApiError {
 }
 
 export const MAX_MESSAGE = 4000;
+export const MAX_CHAT_NAME = 60;
 const base = (tenantId: string) => `${tenantPath(tenantId)}/assistant`;
 
 export async function readStatus(tenantId: string, signal?: AbortSignal) {
@@ -293,6 +294,29 @@ export async function createChat(
     })
   ).data;
 }
+/** Names a chat (REV-84); the server keeps it as one line without extra spaces. */
+export const renameChat = (
+  tenantId: string,
+  chatId: string,
+  title: string,
+  commandId: string,
+  csrf: string,
+) =>
+  request<unknown>(
+    `${base(tenantId)}/chats/${encodeURIComponent(chatId)}/rename`,
+    { method: "POST", csrf, body: { command_id: commandId, title } },
+  );
+/** Deletes a chat for good (REV-84). */
+export const deleteChat = (
+  tenantId: string,
+  chatId: string,
+  commandId: string,
+  csrf: string,
+) =>
+  request<unknown>(
+    `${base(tenantId)}/chats/${encodeURIComponent(chatId)}/delete`,
+    { method: "POST", csrf, body: { command_id: commandId } },
+  );
 export type ProposalOperation = "approve" | "cancel" | "prepare-again" | "undo";
 export const proposalPath = (
   tenantId: string,

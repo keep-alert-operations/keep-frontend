@@ -18,10 +18,12 @@ import {
   AssistantError,
   MAX_MESSAGE,
   createChat,
+  deleteChat,
   listChats,
   proposalCommand,
   proposalPath,
   readChat,
+  renameChat,
   sendMessage,
   undoMemory,
   type AnswerAction,
@@ -47,6 +49,7 @@ import {
   type Links,
 } from "./answer";
 import { ChangeCard, type CardOperation } from "./change-card";
+import { ChatRow } from "./chat-row";
 import { KnownView } from "./known";
 
 interface Turn {
@@ -208,7 +211,7 @@ function noticeCopy(notice: Notice): {
     case "chat_gone":
       return {
         title: "This chat is no longer available",
-        body: "Chats are kept for 30 days. Start a new chat to continue.",
+        body: "It was deleted, or nothing happened in it for 30 days. Start a new chat to continue.",
         tone: "warn",
         retry: false,
       };
@@ -390,6 +393,19 @@ function ChatChip({ chat }: { chat: ChatSummary }) {
   return <span className="ai-chip n">Questions only</span>;
 }
 
+/** What a delete takes along and what it leaves (REV-84; assistant 9). */
+const deletion = (chat: ChatSummary) =>
+  [
+    "Its messages are deleted and can’t be restored.",
+    Number(chat.pending_proposals ?? 0) > 0 &&
+      "The change waiting for your approval goes with them, and nothing is applied.",
+    Number(chat.applied_items ?? 0) > 0
+      ? "The changes you approved in it stay, and so does what I know about you."
+      : "What I know about you stays.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
 /** The user's message, with how many selected alerts went with it. */
 function Mine({
   text,
@@ -478,6 +494,11 @@ export function AssistantPanel({
     data?: ChatSummary[];
   }>({ loading: false });
   const [query, setQuery] = useState("");
+  const [renaming, setRenaming] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
+  // What the last delete came to, until the next action in the list.
+  const [deleted, setDeleted] = useState(false);
+  const [deleteError, setDeleteError] = useState<unknown>();
   const [cardBusy, setCardBusy] = useState<Record<string, CardOperation>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, unknown>>({});
   const [undoing, setUndoing] = useState<string>();
@@ -507,6 +528,8 @@ export function AssistantPanel({
   const caret = useRef<number | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const said = useRef<HTMLParagraphElement>(null);
+  const listRead = useRef(0);
   const log = useRef<HTMLDivElement>(null);
   const inputId = useId(),
     hintId = useId(),
@@ -547,12 +570,16 @@ export function AssistantPanel({
   }, [draft]);
 
   async function loadChats() {
+    // Only the last read counts: an earlier one may still list a deleted chat.
+    const read = ++listRead.current;
+    const latest = () => alive.current && read === listRead.current;
     setChats((previous) => ({ ...previous, loading: true, error: undefined }));
     try {
       const data = await listChats(tenantId);
-      if (alive.current) setChats({ loading: false, data });
+      if (latest()) setChats({ loading: false, data });
+      return data;
     } catch (failure) {
-      if (alive.current)
+      if (latest())
         setChats((previous) => ({
           ...previous,
           loading: false,
@@ -560,10 +587,112 @@ export function AssistantPanel({
         }));
     }
   }
+  const answering = Boolean(turn);
   useEffect(() => {
-    // loadChats reads only the tenant, which keys this panel.
+    // loadChats reads only the tenant, which keys this panel. Read again when
+    // an answer or a card's command ends: what came of the chat changed.
     if (view === "history") void loadChats();
+  }, [view, answering, proposals]);
+  useEffect(() => {
+    setRenaming(undefined);
+    quiet();
   }, [view]);
+  // A renamed chat can leave the searched list, and its ⋯ with it.
+  useEffect(() => {
+    if (
+      view === "history" &&
+      !renaming &&
+      document.activeElement === document.body
+    )
+      search.current?.focus();
+  }, [renaming]);
+
+  // The row that had the focus is gone by now, unless the user moved on.
+  useEffect(() => {
+    if (deleted && document.activeElement === document.body)
+      said.current?.focus();
+  }, [deleted]);
+
+  function quiet() {
+    setDeleted(false);
+    setDeleteError(undefined);
+  }
+  /** Runs a command on a chat of the list; an exact retry of the same action
+   * reuses its command identity. Nothing is left to do for a chat that is gone.
+   * An API without the command answers 404 too, so the list decides. */
+  async function chatCommand(
+    chat: ChatSummary,
+    key: string,
+    run: (commandId: string) => Promise<unknown>,
+  ) {
+    const commandId = actionIds.current.get(key) ?? crypto.randomUUID();
+    actionIds.current.set(key, commandId);
+    try {
+      await run(commandId);
+      actionIds.current.delete(key);
+    } catch (failure) {
+      if (!outcomeUnknown(failure)) actionIds.current.delete(key);
+      if (failure instanceof ApiError && failure.status === 404) {
+        const left = await loadChats();
+        if (left && !left.some((item) => item.id === chat.id)) return;
+      }
+      throw failure;
+    }
+  }
+  async function saveName(chat: ChatSummary, title: string) {
+    // Only the last name is retried: repeating an earlier command would answer
+    // "renamed" and change nothing.
+    const names = `rename:${chat.id}:`;
+    for (const key of [...actionIds.current.keys()])
+      if (key.startsWith(names) && key !== names + title)
+        actionIds.current.delete(key);
+    try {
+      await chatCommand(chat, names + title, (commandId) =>
+        renameChat(tenantId, chat.id, title, commandId, csrf),
+      );
+    } catch {
+      return false;
+    }
+    if (!alive.current) return true;
+    setChats((previous) => ({
+      ...previous,
+      data: previous.data?.map((item) =>
+        item.id === chat.id ? { ...item, title } : item,
+      ),
+    }));
+    void loadChats();
+    return true;
+  }
+  async function remove(chat: ChatSummary) {
+    const sure = await confirm({
+      title: `Delete chat “${chat.title}”?`,
+      body: <p>{deletion(chat)}</p>,
+      confirmLabel: "Delete chat",
+      danger: true,
+    });
+    if (!sure || !alive.current) return;
+    setDeleting(true);
+    try {
+      await chatCommand(chat, `delete:${chat.id}`, (commandId) =>
+        deleteChat(tenantId, chat.id, commandId, csrf),
+      );
+      if (!alive.current) return;
+      setChats((previous) => ({
+        ...previous,
+        data: previous.data?.filter((item) => item.id !== chat.id),
+      }));
+      // Only now: a refused delete must not stop the answer being written.
+      if (chatRef.current === chat.id) reset();
+      // A retried create would answer with this chat if it was the one created.
+      createCommand.current = null;
+      setDeleted(true);
+      void loadChats();
+    } catch (failure) {
+      if (alive.current) setDeleteError(failure);
+    } finally {
+      if (alive.current) setDeleting(false);
+    }
+  }
 
   /** Remembers the cards Keep cancelled, then stores `list`, `value` upserted,
    * with every known cancellation applied. */
@@ -1088,8 +1217,10 @@ export function AssistantPanel({
   const noticesAfter = (id: string) =>
     notices.filter((notice) => notice.after === id).map(noticeView);
 
-  const filtered = (chats.data ?? []).filter((chat) =>
-    chat.title.toLowerCase().includes(query.trim().toLowerCase()),
+  const filtered = (chats.data ?? []).filter(
+    (chat) =>
+      chat.id === renaming ||
+      chat.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
 
   return (
@@ -1103,7 +1234,12 @@ export function AssistantPanel({
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.preventDefault();
-          controller.close();
+          // Wherever the focus is: an open menu closes itself, and an edit
+          // closes before the panel (assistant 2).
+          const open = event.currentTarget;
+          if (open.querySelector(".menu-pop")) return;
+          if (!open.querySelector(".hist-edit")) controller.close();
+          else if (!event.nativeEvent.isComposing) setRenaming(undefined);
         }}
       >
         <div className="asst-h">
@@ -1206,9 +1342,30 @@ export function AssistantPanel({
                 placeholder="Search your chats"
                 value={query}
                 maxLength={200}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  quiet();
+                  setQuery(event.target.value);
+                }}
               />
             </div>
+            <p
+              className="ai-note"
+              role="status"
+              ref={said}
+              tabIndex={-1}
+              hidden={!deleted}
+            >
+              {deleted ? "Chat deleted." : ""}
+            </p>
+            {deleteError instanceof ApiError &&
+            deleteError.code === "assistant_change_running" ? (
+              <div className="notice error" role="alert">
+                A change from this chat is still being applied. Delete the chat
+                when it has finished.
+              </div>
+            ) : (
+              <ErrorNotice error={deleteError} />
+            )}
             {chats.loading && !chats.data && (
               <p className="ai-note" role="status">
                 Loading your chats…
@@ -1234,20 +1391,26 @@ export function AssistantPanel({
               </p>
             )}
             {filtered.length > 0 && (
-              <ul className="hist" aria-label="Your chats">
+              <ul
+                className="hist"
+                aria-label="Your chats"
+                onClickCapture={quiet}
+              >
                 {filtered.map((chat) => (
-                  <li key={chat.id}>
-                    <button
-                      type="button"
-                      aria-current={chat.id === chatId ? "true" : undefined}
-                      onClick={() => void openChat(chat.id)}
-                    >
-                      <span className="hist-t">{chat.title}</span>
-                      <span className="hist-m">
-                        {chatWhen(chat.updated_at)} <ChatChip chat={chat} />
-                      </span>
-                    </button>
-                  </li>
+                  <ChatRow
+                    key={chat.id}
+                    chat={chat}
+                    current={chat.id === chatId}
+                    renaming={chat.id === renaming}
+                    busy={deleting}
+                    onOpen={() => void openChat(chat.id)}
+                    onRename={() => setRenaming(chat.id)}
+                    onSave={(title) => saveName(chat, title)}
+                    onDone={() => setRenaming(undefined)}
+                    onDelete={() => void remove(chat)}
+                  >
+                    {chatWhen(chat.updated_at)} <ChatChip chat={chat} />
+                  </ChatRow>
                 ))}
               </ul>
             )}
