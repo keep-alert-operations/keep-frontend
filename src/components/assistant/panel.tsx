@@ -590,9 +590,9 @@ export function AssistantPanel({
   const answering = Boolean(turn);
   useEffect(() => {
     // loadChats reads only the tenant, which keys this panel. Read again when
-    // an answer ends: its chat may have a change waiting now.
+    // an answer or a card's command ends: what came of the chat changed.
     if (view === "history") void loadChats();
-  }, [view, answering]);
+  }, [view, answering, proposals]);
   useEffect(() => {
     setRenaming(undefined);
     quiet();
@@ -607,9 +607,10 @@ export function AssistantPanel({
       search.current?.focus();
   }, [renaming]);
 
-  // The row that had the focus is gone by now.
+  // The row that had the focus is gone by now, unless the user moved on.
   useEffect(() => {
-    if (deleted) said.current?.focus();
+    if (deleted && document.activeElement === document.body)
+      said.current?.focus();
   }, [deleted]);
 
   function quiet() {
@@ -1235,8 +1236,9 @@ export function AssistantPanel({
           event.preventDefault();
           // Wherever the focus is: an open menu closes itself, and an edit
           // closes before the panel (assistant 2).
-          if (event.currentTarget.querySelector(".menu-pop")) return;
-          if (!renaming) controller.close();
+          const open = event.currentTarget;
+          if (open.querySelector(".menu-pop")) return;
+          if (!open.querySelector(".hist-edit")) controller.close();
           else if (!event.nativeEvent.isComposing) setRenaming(undefined);
         }}
       >
@@ -1404,9 +1406,7 @@ export function AssistantPanel({
                     onOpen={() => void openChat(chat.id)}
                     onRename={() => setRenaming(chat.id)}
                     onSave={(title) => saveName(chat, title)}
-                    onDone={() =>
-                      setRenaming((id) => (id === chat.id ? undefined : id))
-                    }
+                    onDone={() => setRenaming(undefined)}
                     onDelete={() => void remove(chat)}
                   >
                     {chatWhen(chat.updated_at)} <ChatChip chat={chat} />

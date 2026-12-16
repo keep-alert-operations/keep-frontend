@@ -341,6 +341,12 @@ function ownChats() {
     },
   };
 }
+const listRead = (page: import("@playwright/test").Page) =>
+  page.waitForResponse(
+    (answer) =>
+      answer.request().method() === "GET" &&
+      new URL(answer.url()).pathname.endsWith("/assistant/chats"),
+  );
 const openHistory = (page: import("@playwright/test").Page) =>
   panel(page)
     .getByRole("button", { name: "Your chats from the last 30 days" })
@@ -502,13 +508,39 @@ test("renaming one chat leaves the others alone", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(panel(page).getByText("No chats match.")).toBeVisible();
   await expect(search).toBeFocused();
+
+  // A cancelled save that ends late leaves the next edit of its chat alone,
+  // and so does a delete of another chat.
+  await search.fill("");
+  answer = new Promise<void>((done) => (release = done));
+  await rename("Morning");
+  await page.keyboard.type("Evening");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await rename("Morning");
+  await page.keyboard.type("Noon");
+  const read = listRead(page);
+  release();
+  await read;
+  await expect(name).toHaveValue("Noon");
+  answer = new Promise<void>((done) => (release = done));
+  await list.getByRole("button", { name: "Actions for Mine" }).click();
+  await page.getByRole("menuitem", { name: "Delete chat" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete chat" })
+    .click();
+  await name.click();
+  release();
+  await expect(panel(page).getByText("Chat deleted.")).toBeVisible();
+  await expect(name).toBeFocused();
 });
 
 /**
  * Requirements: REV-84; assistant 2, 9; verification Keep assistant 40. A
  * message after the delete of an unfinished new chat starts a chat of its own,
- * the question names a change that came while the list was open, and a chat
- * already deleted in another tab leaves the panel too.
+ * the question names a change that came, or was approved, while the list was
+ * open, and a chat already deleted in another tab leaves the panel too.
  */
 test("a delete knows what the list did not show yet", async ({ page }) => {
   const own = ownChats();
@@ -516,6 +548,8 @@ test("a delete knows what the list did not show yet", async ({ page }) => {
   own.rows[0].applied_items = 0;
   let release = () => {};
   const answered = new Promise<void>((done) => (release = done));
+  let applied = () => {};
+  const approved = new Promise<void>((done) => (applied = done));
   const recorded = await setup(page, {
     chats: () => own.rows,
     chatCommand: (operation, id, body) => {
@@ -525,6 +559,10 @@ test("a delete knows what the list did not show yet", async ({ page }) => {
     turn: (body) => ({
       stream: proposalTurn(String(body.text)),
       wait: answered,
+    }),
+    command: () => ({
+      json: decided(assignProposal(), "applied"),
+      wait: approved,
     }),
   });
   await page.goto(feed);
@@ -574,6 +612,22 @@ test("a delete knows what the list did not show yet", async ({ page }) => {
   await ask();
   await expect(question).toHaveAccessibleDescription(
     /The change waiting for your approval goes with them/,
+  );
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await panel(page).getByRole("button", { name: "Back to the chat" }).click();
+  await panel(page)
+    .getByRole("button", { name: /^Approve/ })
+    .click();
+  const read = listRead(page);
+  await openHistory(page);
+  await read;
+  row.pending_proposals = 0;
+  row.applied_items = 4;
+  applied();
+  await expect(list.getByText("4 changes approved")).toBeVisible();
+  await ask();
+  await expect(question).toHaveAccessibleDescription(
+    /The changes you approved in it stay/,
   );
   own.rows.pop();
   await question.getByRole("button", { name: "Delete chat" }).click();

@@ -124,10 +124,12 @@ function NameForm({
     setBusy(true);
     setFailed(false);
     const saved = await onSave(next);
+    // Cancelled meanwhile: another edit may be open by now.
+    if (!input.current) return;
     if (saved) return onDone();
     setBusy(false);
     setFailed(true);
-    input.current?.focus();
+    input.current.focus();
   }
 
   return (
