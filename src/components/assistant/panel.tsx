@@ -577,6 +577,7 @@ export function AssistantPanel({
     try {
       const data = await listChats(tenantId);
       if (latest()) setChats({ loading: false, data });
+      return data;
     } catch (failure) {
       if (latest())
         setChats((previous) => ({
@@ -586,12 +587,25 @@ export function AssistantPanel({
         }));
     }
   }
+  const answering = Boolean(turn);
   useEffect(() => {
-    // loadChats reads only the tenant, which keys this panel.
+    // loadChats reads only the tenant, which keys this panel. Read again when
+    // an answer ends: its chat may have a change waiting now.
     if (view === "history") void loadChats();
+  }, [view, answering]);
+  useEffect(() => {
     setRenaming(undefined);
     quiet();
   }, [view]);
+  // A renamed chat can leave the searched list, and its ⋯ with it.
+  useEffect(() => {
+    if (
+      view === "history" &&
+      !renaming &&
+      document.activeElement === document.body
+    )
+      search.current?.focus();
+  }, [renaming]);
 
   // The row that had the focus is gone by now.
   useEffect(() => {
@@ -603,8 +617,10 @@ export function AssistantPanel({
     setDeleteError(undefined);
   }
   /** Runs a command on a chat of the list; an exact retry of the same action
-   * reuses its command identity. A chat that is gone rereads the list. */
+   * reuses its command identity. Nothing is left to do for a chat that is gone.
+   * An API without the command answers 404 too, so the list decides. */
   async function chatCommand(
+    chat: ChatSummary,
     key: string,
     run: (commandId: string) => Promise<unknown>,
   ) {
@@ -615,14 +631,22 @@ export function AssistantPanel({
       actionIds.current.delete(key);
     } catch (failure) {
       if (!outcomeUnknown(failure)) actionIds.current.delete(key);
-      if (failure instanceof ApiError && failure.status === 404)
-        void loadChats();
+      if (failure instanceof ApiError && failure.status === 404) {
+        const left = await loadChats();
+        if (left && !left.some((item) => item.id === chat.id)) return;
+      }
       throw failure;
     }
   }
   async function saveName(chat: ChatSummary, title: string) {
+    // Only the last name is retried: repeating an earlier command would answer
+    // "renamed" and change nothing.
+    const names = `rename:${chat.id}:`;
+    for (const key of [...actionIds.current.keys()])
+      if (key.startsWith(names) && key !== names + title)
+        actionIds.current.delete(key);
     try {
-      await chatCommand(`rename:${chat.id}:${title}`, (commandId) =>
+      await chatCommand(chat, names + title, (commandId) =>
         renameChat(tenantId, chat.id, title, commandId, csrf),
       );
     } catch {
@@ -648,7 +672,7 @@ export function AssistantPanel({
     if (!sure || !alive.current) return;
     setDeleting(true);
     try {
-      await chatCommand(`delete:${chat.id}`, (commandId) =>
+      await chatCommand(chat, `delete:${chat.id}`, (commandId) =>
         deleteChat(tenantId, chat.id, commandId, csrf),
       );
       if (!alive.current) return;
@@ -658,15 +682,12 @@ export function AssistantPanel({
       }));
       // Only now: a refused delete must not stop the answer being written.
       if (chatRef.current === chat.id) reset();
+      // A retried create would answer with this chat if it was the one created.
+      createCommand.current = null;
       setDeleted(true);
       void loadChats();
     } catch (failure) {
-      // A chat that is gone is told by the list, read again.
-      if (
-        alive.current &&
-        !(failure instanceof ApiError && failure.status === 404)
-      )
-        setDeleteError(failure);
+      if (alive.current) setDeleteError(failure);
     } finally {
       if (alive.current) setDeleting(false);
     }
@@ -1195,8 +1216,10 @@ export function AssistantPanel({
   const noticesAfter = (id: string) =>
     notices.filter((notice) => notice.after === id).map(noticeView);
 
-  const filtered = (chats.data ?? []).filter((chat) =>
-    chat.title.toLowerCase().includes(query.trim().toLowerCase()),
+  const filtered = (chats.data ?? []).filter(
+    (chat) =>
+      chat.id === renaming ||
+      chat.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
 
   return (
@@ -1210,7 +1233,11 @@ export function AssistantPanel({
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.preventDefault();
-          controller.close();
+          // Wherever the focus is: an open menu closes itself, and an edit
+          // closes before the panel (assistant 2).
+          if (event.currentTarget.querySelector(".menu-pop")) return;
+          if (!renaming) controller.close();
+          else if (!event.nativeEvent.isComposing) setRenaming(undefined);
         }}
       >
         <div className="asst-h">
@@ -1377,7 +1404,9 @@ export function AssistantPanel({
                     onOpen={() => void openChat(chat.id)}
                     onRename={() => setRenaming(chat.id)}
                     onSave={(title) => saveName(chat, title)}
-                    onDone={() => setRenaming(undefined)}
+                    onDone={() =>
+                      setRenaming((id) => (id === chat.id ? undefined : id))
+                    }
                     onDelete={() => void remove(chat)}
                   >
                     {chatWhen(chat.updated_at)} <ChatChip chat={chat} />

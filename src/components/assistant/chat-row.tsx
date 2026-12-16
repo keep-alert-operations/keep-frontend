@@ -36,22 +36,13 @@ export function ChatRow({
   const row = useRef<HTMLLIElement>(null);
   const edited = useRef(false);
   useEffect(() => {
-    if (edited.current && !renaming)
+    // Only a focus that went with the form: the user may be elsewhere by now.
+    if (edited.current && !renaming && document.activeElement === document.body)
       row.current?.querySelector<HTMLElement>(".row-menu")?.focus();
     edited.current = renaming;
   }, [renaming]);
   return (
-    <li
-      ref={row}
-      onKeyDown={(event) => {
-        // Escape closes the open menu; the panel must not close with it.
-        if (
-          event.key === "Escape" &&
-          event.currentTarget.querySelector(".menu-pop")
-        )
-          event.preventDefault();
-      }}
-    >
+    <li ref={row}>
       {renaming ? (
         <NameForm name={chat.title} onSave={onSave} onDone={onDone} />
       ) : (
@@ -145,11 +136,6 @@ function NameForm({
       onSubmit={(event) => {
         event.preventDefault();
         void save();
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        if (!event.nativeEvent.isComposing) onDone();
       }}
     >
       <input

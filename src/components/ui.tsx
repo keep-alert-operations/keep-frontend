@@ -9,10 +9,6 @@ import {
 } from "react";
 import { message } from "@/lib/api";
 
-/**
- * Small popover menu (⋯ actions, preset switcher). With `flip`, it opens
- * upward when the nearest scrolling container has no room below.
- */
 /** The ⋯ of a row's action menu. */
 export const dots = (
   <svg
@@ -28,6 +24,10 @@ export const dots = (
   </svg>
 );
 
+/**
+ * Small popover menu (⋯ actions, preset switcher). With `flip`, it opens
+ * upward when the nearest scrolling container has no room below.
+ */
 export function Menu({
   label,
   className = "btn",

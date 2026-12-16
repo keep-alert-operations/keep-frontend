@@ -229,7 +229,10 @@ export interface Options {
     operation: string,
     id: string,
     body: Row,
-  ) => { status: number; code: string } | undefined;
+  ) =>
+    | { status: number; code: string }
+    | undefined
+    | Promise<{ status: number; code: string } | undefined>;
   turn?: (body: Row, index: number) => TurnAnswer;
   command?: (
     operation: string,
@@ -360,8 +363,8 @@ export async function setup(page: Page, options: Options = {}) {
       if (named && method === "POST") {
         const body = request.postDataJSON() as Row;
         const id = decodeURIComponent(named[1]);
-        const refused = options.chatCommand?.(named[2], id, body);
         recorded.chatCommands.push({ operation: named[2], id, body });
+        const refused = await options.chatCommand?.(named[2], id, body);
         return refused
           ? route.fulfill({
               status: refused.status,

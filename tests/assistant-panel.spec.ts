@@ -376,6 +376,12 @@ test("a chat is renamed in its row", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(actions).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab"); // out of the menu, which stays open
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(actions).toBeFocused();
 
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
@@ -413,6 +419,168 @@ test("a chat is renamed in its row", async ({ page }) => {
   expect(first.body.title).toBe("Deploy window");
   expect(second).toEqual(first);
   await expect(panel(page)).toBeVisible();
+});
+
+/**
+ * Requirements: REV-84; assistant 2, 5; verification Keep assistant 39. An
+ * edit keeps the focus and its text while another chat's name is still being
+ * saved, a name used before is saved again, and a renamed chat that leaves the
+ * searched list hands the focus to the search.
+ */
+test("renaming one chat leaves the others alone", async ({ page }) => {
+  const own = ownChats();
+  let answer: Promise<unknown> | undefined;
+  let fails = false;
+  const recorded = await setup(page, {
+    chats: () => own.rows,
+    chatCommand: async (operation, id, body) => {
+      await answer;
+      if (fails) return { status: 500, code: "internal" };
+      own.apply(operation, id, body.title);
+    },
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await openHistory(page);
+  const list = panel(page).getByRole("list", { name: "Your chats" });
+  const name = list.getByRole("textbox", { name: "Chat name" });
+  const rename = async (title: string) => {
+    await list.getByRole("button", { name: `Actions for ${title}` }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await expect(name).toHaveValue(title);
+    await expect(name).toBeFocused();
+  };
+  await rename("What changed overnight");
+  await rename("Critical alerts nobody owns");
+
+  let release = () => {};
+  answer = new Promise<void>((done) => (release = done));
+  await page.keyboard.type("Mine");
+  await page.keyboard.press("Enter");
+  await rename("What changed overnight");
+  await page.keyboard.type("Ni");
+  release();
+  await expect(
+    list.getByRole("button", { name: "Actions for Mine" }),
+  ).toBeVisible();
+  await page.keyboard.type("ght");
+  await expect(name).toHaveValue("Night");
+
+  fails = true;
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("alert")).toBeVisible();
+  fails = false;
+  await name.fill("Overnight");
+  await page.keyboard.press("Enter");
+  await expect(
+    list.getByRole("button", { name: "Actions for Overnight" }),
+  ).toBeFocused();
+  await rename("Overnight");
+  await page.keyboard.type("Night");
+  await page.keyboard.press("Enter");
+  await expect(
+    list.getByRole("button", { name: "Actions for Night" }),
+  ).toBeFocused();
+  const nights = recorded.chatCommands.filter(
+    ({ body }) => body.title === "Night",
+  );
+  expect(nights).toHaveLength(2);
+  expect(nights[1].body.command_id).not.toBe(nights[0].body.command_id);
+
+  const search = panel(page).getByRole("textbox", {
+    name: "Search your chats",
+  });
+  await rename("Night");
+  await search.click();
+  await page.keyboard.press("Escape");
+  await expect(name).toHaveCount(0);
+  await expect(search).toBeFocused();
+
+  await search.fill("night");
+  await rename("Night");
+  await page.keyboard.type("Morning");
+  await page.keyboard.press("Enter");
+  await expect(panel(page).getByText("No chats match.")).toBeVisible();
+  await expect(search).toBeFocused();
+});
+
+/**
+ * Requirements: REV-84; assistant 2, 9; verification Keep assistant 40. A
+ * message after the delete of an unfinished new chat starts a chat of its own,
+ * the question names a change that came while the list was open, and a chat
+ * already deleted in another tab leaves the panel too.
+ */
+test("a delete knows what the list did not show yet", async ({ page }) => {
+  const own = ownChats();
+  own.rows.splice(1, 2);
+  own.rows[0].applied_items = 0;
+  let release = () => {};
+  const answered = new Promise<void>((done) => (release = done));
+  const recorded = await setup(page, {
+    chats: () => own.rows,
+    chatCommand: (operation, id, body) => {
+      if (!own.rows.length) return { status: 404, code: "not_found" };
+      own.apply(operation, id, body.title);
+    },
+    turn: (body) => ({
+      stream: proposalTurn(String(body.text)),
+      wait: answered,
+    }),
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  // The chat is created, and its answer is lost.
+  const creates = (url: URL) => url.pathname.endsWith("/assistant/chats");
+  await page.route(creates, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    recorded.created.push(route.request().postDataJSON());
+    await route.abort();
+  });
+  await composer(page).fill("Take the critical alerts nobody owns");
+  await composer(page).press("Enter");
+  await expect.poll(() => recorded.created.length).toBe(1);
+  await expect(panel(page).getByRole("button", { name: "Stop" })).toHaveCount(
+    0,
+  );
+  await page.unroute(creates);
+  await panel(page).getByRole("button", { name: "New chat" }).click();
+  await openHistory(page);
+  const list = panel(page).getByRole("list", { name: "Your chats" });
+  const question = page.getByRole("alertdialog");
+  const ask = async () => {
+    await list
+      .getByRole("button", { name: "Actions for Critical alerts nobody owns" })
+      .click();
+    await page.getByRole("menuitem", { name: "Delete chat" }).click();
+  };
+  const [row] = own.rows;
+  await ask();
+  await question.getByRole("button", { name: "Delete chat" }).click();
+  await expect(panel(page).getByText("Chat deleted.")).toBeVisible();
+  await panel(page).getByRole("button", { name: "Back to the chat" }).click();
+  await composer(page).fill("Take the critical alerts nobody owns");
+  await composer(page).press("Enter");
+  await expect.poll(() => recorded.messages.length).toBe(1);
+  expect(recorded.created[1].command_id).not.toBe(
+    recorded.created[0].command_id,
+  );
+
+  own.rows.push(row);
+  await openHistory(page);
+  await expect(list.getByText("Questions only")).toBeVisible();
+  row.pending_proposals = 1;
+  release();
+  await expect(list.getByText("Waiting for approval")).toBeVisible();
+  await ask();
+  await expect(question).toHaveAccessibleDescription(
+    /The change waiting for your approval goes with them/,
+  );
+  own.rows.pop();
+  await question.getByRole("button", { name: "Delete chat" }).click();
+  await expect(panel(page).getByText("Chat deleted.")).toBeFocused();
+  await expect(list).toHaveCount(0);
+  await panel(page).getByRole("button", { name: "Back to the chat" }).click();
+  await expect(panel(page).locator(".ai-me")).toHaveCount(0);
 });
 
 /**
