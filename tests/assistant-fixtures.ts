@@ -224,6 +224,12 @@ export interface Options {
   alerts?: Row[];
   chats?: (tenantId: string) => Row[];
   chat?: (id: string) => Row | undefined;
+  /** Answers rename and delete (REV-84); undefined lets them succeed. */
+  chatCommand?: (
+    operation: string,
+    id: string,
+    body: Row,
+  ) => { status: number; code: string } | undefined;
   turn?: (body: Row, index: number) => TurnAnswer;
   command?: (
     operation: string,
@@ -241,6 +247,7 @@ export interface Recorded {
   messages: { path: string; body: Row }[];
   commands: { operation: string; id: string; body: Row }[];
   memory: { path: string; body: Row }[];
+  chatCommands: { operation: string; id: string; body: Row }[];
   created: Row[];
   status: string[];
   alertQueries: URLSearchParams[];
@@ -256,6 +263,7 @@ export async function setup(page: Page, options: Options = {}) {
     messages: [],
     commands: [],
     memory: [],
+    chatCommands: [],
     created: [],
     status: [],
     alertQueries: [],
@@ -347,6 +355,19 @@ export async function setup(page: Page, options: Options = {}) {
           headers: reply.headers,
           json: reply.json,
         });
+      }
+      const named = rest.match(/^\/chats\/([^/]+)\/(rename|delete)$/);
+      if (named && method === "POST") {
+        const body = request.postDataJSON() as Row;
+        const id = decodeURIComponent(named[1]);
+        const refused = options.chatCommand?.(named[2], id, body);
+        recorded.chatCommands.push({ operation: named[2], id, body });
+        return refused
+          ? route.fulfill({
+              status: refused.status,
+              json: { error: { code: refused.code, message: "Refused" } },
+            })
+          : route.fulfill(ok({ id, state: "done" }));
       }
       const chat = rest.match(/^\/chats\/([^/]+)$/);
       if (chat && method === "GET") {

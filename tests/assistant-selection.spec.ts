@@ -375,7 +375,7 @@ test("a reopened chat keeps the number of selected alerts", async ({
     .getByRole("button", { name: "Your chats from the last 30 days" })
     .click();
   await panel(page)
-    .getByRole("button", { name: /Assign them to me/ })
+    .getByRole("button", { name: /^Assign them to me/ })
     .click();
   await expect(panel(page).locator(".ai-me")).toHaveText([
     "Assign them to me3 selected alerts",

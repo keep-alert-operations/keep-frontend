@@ -678,7 +678,7 @@ test("an interrupted approval can be finished from the card", async ({
     .click();
   await panel(page)
     .getByRole("list", { name: "Your chats" })
-    .getByRole("button", { name: /Critical alerts nobody owns/ })
+    .getByRole("button", { name: /^Critical alerts nobody owns/ })
     .click();
   await expect(card(page)).toHaveAttribute("data-proposal-state", "approving");
   await expect(card(page).getByRole("img", { name: "Applied" })).toHaveCount(2);
@@ -1032,7 +1032,7 @@ test("a reopened chat keeps replies only on the unanswered answer", async ({
     .click();
   await panel(page)
     .getByRole("list", { name: "Your chats" })
-    .getByRole("button", { name: /Payment API timeouts/ })
+    .getByRole("button", { name: /^Payment API timeouts/ })
     .click();
   await expect(panel(page).getByText("Opened it as high.")).toBeVisible();
 

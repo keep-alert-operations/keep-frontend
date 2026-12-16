@@ -13,6 +13,21 @@ import { message } from "@/lib/api";
  * Small popover menu (⋯ actions, preset switcher). With `flip`, it opens
  * upward when the nearest scrolling container has no room below.
  */
+/** The ⋯ of a row's action menu. */
+export const dots = (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    <circle cx="5" cy="12" r="1.8" />
+    <circle cx="12" cy="12" r="1.8" />
+    <circle cx="19" cy="12" r="1.8" />
+  </svg>
+);
+
 export function Menu({
   label,
   className = "btn",

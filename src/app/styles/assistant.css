@@ -148,7 +148,7 @@
 .rail-ai:focus-visible,
 .ai-ib:focus-visible,
 .ai-sug:focus-visible,
-.hist button:focus-visible,
+.hist-open:focus-visible,
 .asst a:focus-visible,
 .cc a:focus-visible {
   outline: 2px solid var(--focus);
@@ -732,7 +732,7 @@
   padding: 0;
   list-style: none;
 }
-.hist button {
+.hist .hist-open {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -750,9 +750,56 @@
   white-space: normal;
   cursor: pointer;
 }
-.hist button:hover,
-.hist button[aria-current="true"] {
+.hist .hist-open:hover,
+.hist .hist-open[aria-current="true"] {
   background: var(--row-hover);
+}
+/* Rename and delete (REV-84): the row holds the chat and its ⋯ menu. */
+.hist li {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  border-radius: 10px;
+}
+.hist li:hover,
+.hist li:has([aria-current="true"]) {
+  background: var(--row-hover);
+}
+.hist li:has(.menu-pop) {
+  z-index: 4;
+  background: var(--row-hover);
+}
+.hist .hist-open {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+.hist .menu-root {
+  flex-shrink: 0;
+  padding: 4px 6px 0 0;
+}
+.hist .menu-right {
+  right: 6px;
+  min-width: 160px;
+}
+.hist-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+}
+.hist-edit .inp {
+  width: 100%;
+  font-weight: 600;
+}
+.hist-edit-f {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-hist > .notice {
+  margin: 0;
 }
 .hist-t {
   font-weight: 600;
