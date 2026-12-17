@@ -1322,15 +1322,16 @@ export function AssistantPanel({
               {ib("M15 18l-6-6 6-6")}
             </button>
           )}
-          <h2>
-            {view === "history"
-              ? "Your chats"
-              : view === "known"
-                ? "What I know about you"
-                : "Assistant"}
-          </h2>
-          {view !== "known" && <span className="role-chip">{roleLabel}</span>}
-          <span className="asst-gap" />
+          <div className="asst-t">
+            <h2>
+              {view === "history"
+                ? "Your chats"
+                : view === "known"
+                  ? "What I know about you"
+                  : "Assistant"}
+            </h2>
+            {view !== "known" && <span className="role-chip">{roleLabel}</span>}
+          </div>
           <button
             type="button"
             className="ai-ib"
