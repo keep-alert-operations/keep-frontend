@@ -125,6 +125,35 @@ test("the panel docks on wide screens and floats on narrow ones", async ({
 });
 
 /**
+ * Requirements: REV-79; assistant 2. On a phone, where the panel is narrower
+ * than 392px, the header keeps every button on screen and clear of the title
+ * and the access chip, in each view and with the longest chip.
+ */
+test("the header's buttons stay on screen on a phone", async ({ page }) => {
+  await setup(page, { role: "admin" });
+  await page.goto(feed);
+  await tile(page).click();
+  const header = panel(page).locator(".asst-h");
+  const button = (name: string) =>
+    header.getByRole("button", { name, exact: true });
+  const known = "What I know about you";
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const open of [undefined, "Your chats from the last 30 days", known]) {
+      if (open) await button(open).click();
+      await expect(button("Close the assistant")).toBeInViewport({ ratio: 1 });
+      // The first of the four buttons starts where the title's block ends.
+      const start = (await button(known).boundingBox())!.x;
+      for (const text of await header.locator("h2, .role-chip").all()) {
+        const box = (await text.boundingBox())!;
+        expect(box.x + box.width).toBeLessThanOrEqual(start);
+      }
+    }
+    await button("Back to the chat").click();
+  }
+});
+
+/**
  * Requirements: REV-79; assistant 2, 5. The header says what the assistant
  * sees, following the Feed's applied view and the screen; each message
  * carries that context, with the Feed's CEL, and never puts it in the URL.

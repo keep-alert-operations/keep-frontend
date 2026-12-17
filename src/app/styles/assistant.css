@@ -76,20 +76,32 @@
   align-items: center;
   gap: 6px;
   min-height: 56px;
-  padding: 0 8px 0 18px;
+  padding: 4px 8px 4px 18px;
   border-bottom: 1px solid var(--line);
 }
-.asst-h h2 {
+/* On a phone the access chip goes under the title and a long title wraps, so
+   the buttons stay on screen. */
+.asst-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+.asst-t h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  white-space: nowrap;
+}
+.asst-t .role-chip {
+  max-width: 100%;
+  margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .asst-h .ai-ib:first-child {
   margin-left: -8px;
-}
-.asst-gap {
-  flex: 1;
 }
 /* One line: a long name is cut and stands whole in its tooltip. */
 .asst-name {
