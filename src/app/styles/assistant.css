@@ -233,8 +233,22 @@
   background: var(--row-hover);
   border-color: var(--input-border);
 }
+/* The bubble on the right, its copy button beside it, a failed copy below. */
+.ai-mine {
+  position: relative;
+  display: flex;
+  flex-flow: row-reverse wrap;
+  align-items: flex-start;
+  gap: 4px;
+}
+.ai-mine .ai-ib {
+  margin-top: 3px;
+}
+.ai-mine .ai-note {
+  flex-basis: 100%;
+  text-align: right;
+}
 .ai-me {
-  align-self: flex-end;
   max-width: 86%;
   padding: 8px 12px;
   border-radius: 12px 12px 4px 12px;

@@ -406,7 +406,8 @@ const deletion = (chat: ChatSummary) =>
     .filter(Boolean)
     .join(" ");
 
-/** The user's message, with how many selected alerts went with it. */
+/** The user's message, with how many selected alerts went with it and a button
+ * that copies what the user wrote, and only that. */
 function Mine({
   text,
   selected = 0,
@@ -416,28 +417,66 @@ function Mine({
   selected?: number;
   unsent?: boolean;
 }) {
+  const [copied, setCopied] = useState<"done" | "failed">();
+  useEffect(() => {
+    if (copied !== "done") return;
+    const timer = setTimeout(() => setCopied(undefined), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied("done");
+    } catch {
+      setCopied("failed");
+    }
+  }
   return (
-    <div className={`ai-me${unsent ? " ai-me-unsent" : ""}`}>
-      {text}
-      {selected > 0 && (
-        <span className="ai-me-sel">
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M4 4h16v16H4zM8 12l3 3 5-6" />
-          </svg>
-          {selected} selected alert{selected === 1 ? "" : "s"}
-        </span>
+    <div className="ai-mine">
+      <div className={`ai-me${unsent ? " ai-me-unsent" : ""}`}>
+        {text}
+        {selected > 0 && (
+          <span className="ai-me-sel">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 4h16v16H4zM8 12l3 3 5-6" />
+            </svg>
+            {selected} selected alert{selected === 1 ? "" : "s"}
+          </span>
+        )}
+        {unsent && <span className="ai-unsent">Not sent</span>}
+      </div>
+      {text && (
+        <button
+          type="button"
+          className="ai-ib"
+          aria-label="Copy message"
+          title={copied === "done" ? "Copied" : "Copy message"}
+          onClick={() => void copy(text)}
+        >
+          {ib(
+            copied === "done"
+              ? "M5 12.5l4.5 4.5L19 7.5"
+              : "M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
+          )}
+        </button>
       )}
-      {unsent && <span className="ai-unsent">Not sent</span>}
+      {/* The log is a live region, so this is read out when it appears. */}
+      {copied === "done" && <span className="sr-only">Copied</span>}
+      {copied === "failed" && (
+        <p className="ai-note ai-bad" role="alert">
+          Couldn’t copy. Select the message and copy it.
+        </p>
+      )}
     </div>
   );
 }

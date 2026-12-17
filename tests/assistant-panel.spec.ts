@@ -1320,6 +1320,82 @@ test("Up and Down recall the messages sent in the chat", async ({ page }) => {
 });
 
 /**
+ * Requirements: REV-79, REV-80; assistant 2; verification Keep assistant 41.
+ * Every message the user sent, and no answer, has a copy button, an unsent
+ * one included. It copies what the user wrote, line breaks included, without
+ * the labels in the bubble, and says when the browser refuses.
+ */
+test("each sent message can be copied as it was written", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const first = "Assign them to me\nand add a note";
+  await setup(page, {
+    chats: () => [
+      {
+        id: chatId,
+        title: "Assign them to me",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        applied_items: 0,
+        pending_proposals: 0,
+      },
+    ],
+    chat: (id) => ({
+      id,
+      title: "Assign them to me",
+      created_at: "2026-12-07T09:00:00Z",
+      updated_at: "2026-12-07T09:00:00Z",
+      messages: [
+        { ...userMessage("m1", first), selected_alerts: 2 },
+        answer("m2", [paragraph("Done.")]),
+      ],
+      proposals: [],
+    }),
+    turn: () => ({
+      status: 429,
+      headers: { "Retry-After": "10" },
+      json: { error: { code: "assistant_busy", message: "Busy" } },
+    }),
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await panel(page)
+    .getByRole("button", { name: "Your chats from the last 30 days" })
+    .click();
+  await panel(page)
+    .getByRole("button", { name: /^Assign them to me/ })
+    .click();
+  await expect(panel(page).getByText("Done.")).toBeVisible();
+  const copy = panel(page).getByRole("button", { name: "Copy message" });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect(copy).toHaveCount(1);
+
+  await copy.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel(page).getByText("Copied", { exact: true })).toBeAttached();
+  // Windows hands line breaks back as CRLF.
+  expect((await clipboard()).replaceAll("\r\n", "\n")).toBe(first);
+  await expect(copy).toHaveAttribute("title", "Copy message");
+
+  await composer(page).fill("And the rest?");
+  await composer(page).press("Enter");
+  await expect(panel(page).getByText("Not sent")).toBeVisible();
+  await expect(copy).toHaveCount(2);
+  await copy.last().click();
+  await expect.poll(clipboard).toBe("And the rest?");
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+  });
+  await copy.first().click();
+  await expect(
+    panel(page).getByText("Couldn’t copy. Select the message and copy it."),
+  ).toBeVisible();
+});
+
+/**
  * Requirements: REV-79; assistant 10; verification Keep assistant 13. A model
  * that can't be reached ends the turn with a readable error; the user's
  * message is kept and Try again sends it again as a new message.
