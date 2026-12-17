@@ -520,6 +520,8 @@ export function AssistantPanel({
     controller.startWithHistory && controller.open ? "history" : "chat",
   );
   const [chatId, setChatId] = useState<string>();
+  // The open chat's name, unknown until its first message gave it one.
+  const [title, setTitle] = useState<string>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -547,6 +549,8 @@ export function AssistantPanel({
   const chatRef = useRef<string | undefined>(undefined);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
+  const titleRef = useRef<string | undefined>(undefined);
+  titleRef.current = title;
   const turnRef = useRef<Turn | null>(null);
   // The open chat must be read again once the running turn ends.
   const reread = useRef(false);
@@ -693,6 +697,7 @@ export function AssistantPanel({
       return false;
     }
     if (!alive.current) return true;
+    if (chatRef.current === chat.id) setTitle(title);
     setChats((previous) => ({
       ...previous,
       data: previous.data?.map((item) =>
@@ -758,11 +763,12 @@ export function AssistantPanel({
     turnRef.current = null;
     setTurn(undefined);
   }
-  function reset(next?: string) {
+  function reset(next?: ChatSummary) {
     stopTurn();
     recall.current = null;
-    chatRef.current = next;
-    setChatId(next);
+    chatRef.current = next?.id;
+    setChatId(next?.id);
+    setTitle(next?.title);
     setMessages([]);
     setProposals([]);
     setNotices([]);
@@ -780,6 +786,7 @@ export function AssistantPanel({
     try {
       const chat = await readChat(tenantId, id);
       if (!alive.current || chatRef.current !== id) return;
+      setTitle(chat.title);
       // A running turn's own messages may be missing from what was read.
       if (turnRef.current) reread.current = true;
       else setMessages(Array.isArray(chat.messages) ? chat.messages : []);
@@ -788,13 +795,25 @@ export function AssistantPanel({
       /* The log keeps what it showed; the next action rereads. */
     }
   }
-  async function openChat(id: string) {
-    reset(id);
+  /** The name of a chat whose turn didn't tell it: the model gave none, or the
+   * turn was replayed. */
+  async function readName(id: string) {
+    try {
+      const chat = await readChat(tenantId, id);
+      if (alive.current && chatRef.current === id) setTitle(chat.title);
+    } catch {
+      /* "Your chats" shows it. */
+    }
+  }
+  async function openChat(summary: ChatSummary) {
+    const id = summary.id;
+    reset(summary);
     setView("chat");
     setOpening(true);
     try {
       const chat = await readChat(tenantId, id);
       if (!alive.current || chatRef.current !== id) return;
+      setTitle(chat.title);
       setMessages(Array.isArray(chat.messages) ? chat.messages : []);
       putProposals(Array.isArray(chat.proposals) ? chat.proposals : []);
     } catch (failure) {
@@ -802,6 +821,7 @@ export function AssistantPanel({
       if (failure instanceof ApiError && failure.status === 404) {
         chatRef.current = undefined;
         setChatId(undefined);
+        setTitle(undefined);
         setNotices([
           {
             key: crypto.randomUUID(),
@@ -848,6 +868,9 @@ export function AssistantPanel({
     stopped.current = false;
     const current = () => turnRef.current?.key === key;
     let lastId = messagesRef.current.at(-1)?.id ?? "";
+    let named =
+      Boolean(titleRef.current) &&
+      messagesRef.current.some((message) => message.role === "user");
     let stored = false,
       answered = false,
       truncated = false,
@@ -922,6 +945,11 @@ export function AssistantPanel({
           onError(code, message) {
             failed = { code, message, retryText: text };
           },
+          onNamed(name) {
+            if (!current()) return;
+            named = true;
+            setTitle(name);
+          },
         },
       );
       if (!failed && !done && !abort.signal.aborted)
@@ -968,6 +996,7 @@ export function AssistantPanel({
       if (failed.code === "chat_gone") {
         chatRef.current = undefined;
         setChatId(undefined);
+        setTitle(undefined);
       }
       const notice: Notice = {
         ...failed,
@@ -990,7 +1019,7 @@ export function AssistantPanel({
     ) {
       reread.current = false;
       void refresh(chat);
-    }
+    } else if (chat && stored && !named) void readName(chat);
   }
 
   async function command(
@@ -1345,6 +1374,11 @@ export function AssistantPanel({
           </button>
         </div>
         {view === "chat" && (
+          <h3 className="asst-name" title={title}>
+            {title ?? "New chat"}
+          </h3>
+        )}
+        {view === "chat" && (
           <div className="asst-ctx">
             {ib(
               "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
@@ -1442,7 +1476,7 @@ export function AssistantPanel({
                     current={chat.id === chatId}
                     renaming={chat.id === renaming}
                     busy={deleting}
-                    onOpen={() => void openChat(chat.id)}
+                    onOpen={() => void openChat(chat)}
                     onRename={() => setRenaming(chat.id)}
                     onSave={(title) => saveName(chat, title)}
                     onDone={() => setRenaming(undefined)}

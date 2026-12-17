@@ -420,6 +420,8 @@ export interface TurnHandlers {
   /** An oversized proposal arrived as a reference: read the chat instead. */
   onTruncated: (proposalId: string, replaced?: string[]) => void;
   onError: (code: string, message: string) => void;
+  /** The assistant named the new chat (REV-84). */
+  onNamed: (title: string) => void;
 }
 
 /**
@@ -531,6 +533,8 @@ export async function sendMessage(
           typeof data.code === "string" ? data.code : "assistant_failed",
           typeof data.message === "string" ? data.message : "",
         );
+      else if (event.type === "chat" && typeof data.title === "string")
+        handlers.onNamed(data.title);
       else if (event.type === "done") done = true;
     },
     // ": ping" keeps the connection open; nothing to do with it.
