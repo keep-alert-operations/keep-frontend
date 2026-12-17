@@ -12,6 +12,10 @@ dependencies or uncertainty appear. All applicable requirements remain binding.
 If working from a standalone clone, use the canonical [workspace guidance](https://github.com/keep-alert-operations/keep-delivery/blob/main/workspace/AGENTS.md)
 and [design](https://github.com/keep-alert-operations/keep-design/tree/main/specs).
 
+For any change or mock of what users see, read [DESIGN.md](DESIGN.md) (the current
+design: layout, colors, type and components) and [PRODUCT.md](PRODUCT.md) (users and
+product principles) first. Colors are defined in `src/app/theme.css`.
+
 This repository owns its source, tests and artifact. Runtime imports must not
 depend on another service repository. Shared packages may depend only on their
 declared lower-level packages. Cross-repository changes require compatible pinned
