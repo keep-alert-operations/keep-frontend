@@ -1390,8 +1390,9 @@ test("Up and Down recall the messages sent in the chat", async ({ page }) => {
 /**
  * Requirements: REV-79, REV-80; assistant 2; verification Keep assistant 41.
  * Every message the user sent, and no answer, has a copy button, an unsent
- * one included. It copies what the user wrote, line breaks included, without
- * the labels in the bubble, and says when the browser refuses.
+ * one included, shown while its row is hovered or the keyboard is on it. It
+ * copies what the user wrote, line breaks included, without the labels in the
+ * bubble, and says when the browser refuses.
  */
 test("each sent message can be copied as it was written", async ({
   page,
@@ -1440,7 +1441,21 @@ test("each sent message can be copied as it was written", async ({
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   await expect(copy).toHaveCount(1);
 
-  await copy.focus();
+  // It shows while the pointer is anywhere on the message's row.
+  const rows = panel(page).locator(".ai-mine");
+  const shown = (index: number, opacity: string) =>
+    expect(copy.nth(index)).toHaveCSS("opacity", opacity);
+  await composer(page).hover();
+  await shown(0, "0");
+  await rows.first().hover({ position: { x: 4, y: 4 } });
+  await shown(0, "1");
+  await composer(page).hover();
+  await shown(0, "0");
+
+  // The keyboard reaches it without the pointer.
+  await composer(page).press("Shift+Tab");
+  await expect(copy).toBeFocused();
+  await shown(0, "1");
   await page.keyboard.press("Enter");
   await expect(panel(page).getByText("Copied", { exact: true })).toBeAttached();
   // Windows hands line breaks back as CRLF.
@@ -1453,6 +1468,11 @@ test("each sent message can be copied as it was written", async ({
   await expect(copy).toHaveCount(2);
   await copy.last().click();
   await expect.poll(clipboard).toBe("And the rest?");
+  // Only the hovered row shows its button, and a clicked one doesn't stay.
+  await shown(0, "0");
+  await shown(1, "1");
+  await composer(page).hover();
+  await shown(1, "0");
 
   await page.evaluate(() => {
     navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));

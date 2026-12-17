@@ -256,6 +256,13 @@
 .ai-mine .ai-ib {
   margin-top: 3px;
 }
+/* Only the hovered message shows its button, or the one the keyboard is on.
+   Touch screens can't hover, so there it always shows. */
+@media (hover: hover) {
+  .ai-mine:not(:hover) .ai-ib:not(:focus-visible) {
+    opacity: 0;
+  }
+}
 .ai-mine .ai-note {
   flex-basis: 100%;
   text-align: right;
