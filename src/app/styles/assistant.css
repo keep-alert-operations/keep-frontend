@@ -91,6 +91,18 @@
 .asst-gap {
   flex: 1;
 }
+/* One line: a long name is cut and stands whole in its tooltip. */
+.asst-name {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 9px 18px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .asst-ctx {
   display: flex;
   align-items: center;

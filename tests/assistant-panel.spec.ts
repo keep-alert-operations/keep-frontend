@@ -428,6 +428,74 @@ test("a chat is renamed in its row", async ({ page }) => {
 });
 
 /**
+ * Requirements: REV-84; assistant 2, 5, 9; verification Keep assistant 39. The
+ * name comes while the first message is answered, or is read after the turn
+ * when the stream didn't tell it; a rename in the list reaches the open chat.
+ */
+test("the open chat shows its name at the top", async ({ page }) => {
+  const own = ownChats();
+  const at = "2026-12-07T09:00:00Z";
+  let stored = "What is firing?";
+  await setup(page, {
+    chats: () => own.rows,
+    chatCommand: (operation, id, body) => {
+      own.apply(operation, id, body.title);
+      stored = String(body.title);
+      return undefined;
+    },
+    chat: (id) => ({
+      id,
+      title: stored,
+      created_at: at,
+      updated_at: at,
+      messages: [],
+      proposals: [],
+    }),
+    turn: (body, index) => ({
+      stream: sse(
+        ["turn", { user_message: userMessage("m1", String(body.text)) }],
+        // Only the first chat hears its name in the stream.
+        index === 0
+          ? ["chat", { title: "Disk alerts on db-14" }]
+          : ["step", { id: "s1", state: "done", label: "Counting alerts" }],
+        ["message", { message: answer("m2", [paragraph("Done.")]) }],
+        ["done", {}],
+      ),
+    }),
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  const name = panel(page).getByRole("heading", { level: 3 });
+  await expect(name).toHaveText("New chat");
+  const ask = async (text: string) => {
+    await panel(page).getByRole("textbox").fill(text);
+    await page.keyboard.press("Enter");
+  };
+  await ask("why is the disk of db-14 full again?");
+  await expect(name).toHaveText("Disk alerts on db-14");
+
+  await panel(page).getByRole("button", { name: "New chat" }).click();
+  await expect(name).toHaveText("New chat");
+  await ask("What is firing?");
+  await expect(name).toHaveText("What is firing?");
+
+  await openHistory(page);
+  await expect(name).toHaveCount(0);
+  const list = panel(page).getByRole("list", { name: "Your chats" });
+  await list
+    .getByRole("button", { name: "Actions for Critical alerts nobody owns" })
+    .click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.keyboard.type("Night shift");
+  await page.keyboard.press("Enter");
+  await expect(
+    list.getByRole("button", { name: "Actions for Night shift" }),
+  ).toBeFocused();
+  await panel(page).getByRole("button", { name: "Back to the chat" }).click();
+  await expect(name).toHaveText("Night shift");
+});
+
+/**
  * Requirements: REV-84; assistant 2, 5; verification Keep assistant 39. An
  * edit keeps the focus and its text while another chat's name is still being
  * saved, a name used before is saved again, and a renamed chat that leaves the
