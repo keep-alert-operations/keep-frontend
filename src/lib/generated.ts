@@ -10090,6 +10090,12 @@ export interface operations {
           | {
               application: string;
               component: string;
+              /**
+               * @default production
+               * @enum {string}
+               */
+              environment?:
+                "production" | "integration" | "stage" | "development" | "test";
               impact: string;
               message: string;
               name?: string;
@@ -10108,6 +10114,16 @@ export interface operations {
                 payload: {
                   application: string;
                   component: string;
+                  /**
+                   * @default production
+                   * @enum {string}
+                   */
+                  environment?:
+                    | "production"
+                    | "integration"
+                    | "stage"
+                    | "development"
+                    | "test";
                   impact: string;
                   message: string;
                   name?: string;

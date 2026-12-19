@@ -4,8 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
  * Requirements: REV-77; alert operations 3; preset operations 6; UI acceptance
  * A6 and A7.
  * Native v1 alerts are kept as sent and land only in the fixed Global tenant.
- * Global shows them with v1 fields (Object; no Component, Site or Impact) and
- * v1 severities (Error, Major, Warning); a specific tenant keeps the v2 fields.
+ * Global shows them with v1 fields (Object; no Component, Site, Environment or
+ * Impact) and v1 severities (Error, Major, Warning); a specific tenant keeps the
+ * v2 fields. Environment: REV-85.
  */
 
 const tenant = "00000000-0000-4000-8000-000000000001";
@@ -29,6 +30,7 @@ const v1Alert = {
   component: null,
   node_name: "node-1",
   site: null,
+  environment: null,
   impact: null,
   runbook_url: null,
   operator: "ops-team",
@@ -63,6 +65,7 @@ const v2Alert = {
   component: "postgres",
   node_name: "db-07",
   site: "eu-west-1",
+  environment: "production",
   operator: "00000000-0000-4000-8000-000000000005",
   operator_display_name: "Payments",
   provider: "api",
@@ -200,8 +203,8 @@ test("a Global v1 alert's details list v1 fields and its Grafana rule", async ({
   await expect(page.getByRole("link", { name: "Open runbook" })).toHaveCount(0);
 });
 
-test("a Local Demo v2 alert's details are unchanged", async ({ page }) => {
-  // Requirements: REV-77; alert operations 3; UI acceptance A6.
+test("a Local Demo v2 alert's details keep the v2 fields", async ({ page }) => {
+  // Requirements: REV-77; REV-85; alert operations 3; UI acceptance A6.
   await setup(page, "specific");
   await page.goto(`/tenants/${tenant}/alerts/${v2Id}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
@@ -214,6 +217,7 @@ test("a Local Demo v2 alert's details are unchanged", async ({ page }) => {
       "Component",
       "Node name",
       "Site",
+      "Environment",
       "Operator",
       "Provider",
       "Impact",
@@ -242,12 +246,20 @@ const viewAlertJson = async (page: Page) => {
 };
 
 test("View alert leaves v2-only fields out of a v1 alert", async ({ page }) => {
-  // Requirements: REV-28; REV-77; alert operations 3 and 24; UI acceptance A6.
+  // Requirements: REV-28; REV-77; REV-85; alert operations 3 and 24; UI
+  // acceptance A6.
   await setup(page);
   await page.goto(`/tenants/${tenant}/alerts/${v1Id}`);
   const v1 = await viewAlertJson(page);
   expect(v1).toMatchObject({ schema_version: "v1", object: "cpu" });
-  for (const field of ["component", "site", "impact", "runbook_url", "name"])
+  for (const field of [
+    "component",
+    "site",
+    "impact",
+    "runbook_url",
+    "name",
+    "environment",
+  ])
     expect(v1).not.toHaveProperty(field);
   // Fields both versions have stay, null or not.
   expect(v1).toMatchObject({ alert_rule_url: rule, assignee_id: null });
@@ -267,6 +279,7 @@ test("View alert leaves the v1-only object out of a v2 alert", async ({
     impact: "Checkout slow",
     runbook_url: runbook,
     name: "Database latency",
+    environment: "production",
   });
   expect(v2).not.toHaveProperty("object");
 });
@@ -338,14 +351,20 @@ test("the Global preset editor offers v1 columns, sort and grouping", async ({
     "Incident",
   ]);
   for (const list of Object.values(choices))
-    for (const absent of ["Component", "Site", "Impact", "Alert name"])
+    for (const absent of [
+      "Component",
+      "Site",
+      "Environment",
+      "Impact",
+      "Alert name",
+    ])
       expect(list).not.toContain(absent);
 });
 
 test("a Local Demo preset editor keeps the v2 columns, sort and grouping", async ({
   page,
 }) => {
-  // Requirements: REV-77; preset operations 6; UI acceptance A7.
+  // Requirements: REV-77; REV-85; preset operations 6; UI acceptance A7.
   await setup(page, "specific");
   await page.goto(`/tenants/${tenant}/presets/new`);
   await page.getByLabel("Name", { exact: true }).fill("v2 preset");
@@ -362,6 +381,7 @@ test("a Local Demo preset editor keeps the v2 columns, sort and grouping", async
   expect(choices.addable).toEqual([
     "Node",
     "Site",
+    "Environment",
     "Operator",
     "Provider",
     "Created",
@@ -374,6 +394,7 @@ test("a Local Demo preset editor keeps the v2 columns, sort and grouping", async
     "Severity",
     "Lifecycle",
     "Alert name",
+    "Environment",
     "Application",
     "Component",
     "Node",
@@ -387,6 +408,7 @@ test("a Local Demo preset editor keeps the v2 columns, sort and grouping", async
     "Severity",
     "Status",
     "Alert name",
+    "Environment",
     "Application",
     "Component",
     "Node",

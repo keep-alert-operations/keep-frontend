@@ -17,6 +17,7 @@ import {
   alertTitle,
   count,
   display,
+  environmentLabel,
   providerLabel,
   RecordData,
   request,
@@ -1081,7 +1082,14 @@ function pageCount(
 // response holds the other version's as null; View alert leaves them out
 // (REV-28).
 const V1_ONLY_FIELDS = ["object"];
-const V2_ONLY_FIELDS = ["component", "site", "impact", "runbook_url", "name"];
+const V2_ONLY_FIELDS = [
+  "component",
+  "site",
+  "impact",
+  "runbook_url",
+  "name",
+  "environment",
+];
 
 /** The alert as View alert shows it: without the other version's fields. */
 function alertJson(alert: RecordData) {
@@ -1295,8 +1303,8 @@ function AlertDetail(scope: Scope & { id: string }) {
     occurrences: pageCount(occurrenceCount.data),
     "source-events": pageCount(sourceCount.data),
   };
-  // A v1 alert is shown as sent (REV-77): Object, and no Component, Site or
-  // Impact, which v1 does not have.
+  // A v1 alert is shown as sent (REV-77): Object, and no Component, Site,
+  // Environment or Impact, which v1 does not have.
   const v1 = alert?.schema_version === "v1";
   const fields: [string, React.ReactNode][] = alert
     ? [
@@ -1313,6 +1321,8 @@ function AlertDetail(scope: Scope & { id: string }) {
               ["Component", display(alert.component)],
               ["Node name", display(alert.node_name)],
               ["Site", display(alert.site)],
+              // REV-85: production unless the sender named another.
+              ["Environment", environmentLabel(alert.environment)],
               ["Operator", alertOperatorLabel(alert)],
               ["Provider", providerLabel(alert.provider)],
               ["Impact", display(alert.impact)],

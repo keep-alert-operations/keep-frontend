@@ -215,6 +215,12 @@ export function alertSubtitle(
 export function providerLabel(value: unknown): string {
   return value === "grafana" ? "Grafana" : value === "api" ? "API" : "—";
 }
+/** A v2 alert's environment (REV-85) as shown: "stage" → "Stage"; v1 has none. */
+export function environmentLabel(value: unknown): string {
+  return typeof value === "string" && value
+    ? value[0].toUpperCase() + value.slice(1)
+    : "—";
+}
 export function count(value: unknown): string {
   return typeof value === "string" && /^\d+$/.test(value)
     ? BigInt(value).toLocaleString()

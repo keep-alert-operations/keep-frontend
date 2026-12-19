@@ -1,7 +1,13 @@
 "use client";
 import type { RowCommand } from "./alert-table";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { ApiError, display, request, type RecordData } from "@/lib/api";
+import {
+  ApiError,
+  display,
+  environmentLabel,
+  request,
+  type RecordData,
+} from "@/lib/api";
 import { useSearchResource } from "@/lib/search-resource";
 import { alertVocabulary, type SortItem } from "@/lib/preset-choices";
 import type { Scope } from "./workspace";
@@ -19,6 +25,7 @@ export const GROUP_FIELDS = [
   ["severity", "Severity"],
   ["display_status", "Status"],
   ["name", "Alert name"],
+  ["environment", "Environment"],
   ["application", "Application"],
   ["component", "Component"],
   ["object", "Object"],
@@ -381,6 +388,8 @@ function GroupValue({
         {key[0].toUpperCase() + key.slice(1)}
       </span>
     );
+  if (field === "environment")
+    return <span className="ag-value">{environmentLabel(key)}</span>;
   if (field === "assignee_id")
     return (
       <span className="ag-value">{personLabel(scope, key, group.label)}</span>
@@ -403,6 +412,7 @@ function groupText(scope: Scope, field: GroupField, group: AlertGroup) {
         : "No value";
   if (field === "severity" || field === "display_status")
     return group.key[0].toUpperCase() + group.key.slice(1);
+  if (field === "environment") return environmentLabel(group.key);
   if (field === "assignee_id")
     return personLabel(scope, group.key, group.label);
   if (field === "active_incident_id")

@@ -12,6 +12,7 @@ import {
   alertTitle,
   ApiError,
   display,
+  environmentLabel,
   providerLabel,
   RecordData,
   request,
@@ -316,6 +317,7 @@ export function AlertField({
     return personLabel(scope, value, row.assignee_display_name);
   if (field === "operator") return alertOperatorLabel(row);
   if (field === "provider") return providerLabel(value);
+  if (field === "environment") return environmentLabel(value);
   if (
     [
       "timestamp",

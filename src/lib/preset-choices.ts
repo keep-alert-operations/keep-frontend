@@ -128,6 +128,7 @@ export const SELECTABLE_COLUMNS = [
   "component",
   "node_name",
   "site",
+  "environment",
   "operator",
   "provider",
   "timestamp",
@@ -142,6 +143,7 @@ export const SORT_FIELDS = [
   "severity",
   "status",
   "name",
+  "environment",
   "application",
   "component",
   "node_name",
@@ -153,8 +155,8 @@ export const SORT_FIELDS = [
 /**
  * Alert field vocabulary for one tenant (REV-77). The fixed Global tenant holds
  * only native v1 alerts, stored as sent: `object` instead of `component` and
- * severities error/major/warning; v1 has no name, site or impact. Specific
- * tenants hold only v2 alerts and keep the v2 lists.
+ * severities error/major/warning; v1 has no name, site, environment (REV-85)
+ * or impact. Specific tenants hold only v2 alerts and keep the v2 lists.
  */
 export interface AlertVocabulary {
   defaultColumns: string[];
@@ -165,7 +167,13 @@ export interface AlertVocabulary {
   /** Severity quick views, in bar order; their CEL is `severity == "<key>"`. */
   severities: string[];
 }
-const V1_ABSENT = new Set(["component", "site", "impact", "name"]);
+const V1_ABSENT = new Set([
+  "component",
+  "site",
+  "impact",
+  "name",
+  "environment",
+]);
 const v1 = (fields: string[]) =>
   fields
     .map((field) => (field === "component" ? "object" : field))
@@ -174,6 +182,7 @@ const V2_GROUP_FIELDS = [
   "severity",
   "display_status",
   "name",
+  "environment",
   "application",
   "component",
   "node_name",
@@ -214,6 +223,7 @@ export const INSERT_FIELDS = [
   "component",
   "node_name",
   "site",
+  "environment",
   "severity",
   "status",
   "display_status",
@@ -236,6 +246,7 @@ const LABELS: Record<string, string> = {
   object: "Object",
   node_name: "Node",
   site: "Site",
+  environment: "Environment",
   operator: "Operator",
   provider: "Provider",
   alert_rule_url: "Alert rule",
