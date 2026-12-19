@@ -28,6 +28,9 @@ const v1Alert = {
   object: "cpu",
   component: null,
   node_name: "node-1",
+  site: null,
+  impact: null,
+  runbook_url: null,
   operator: "ops-team",
   provider: "grafana",
   alert_rule_url: rule,
@@ -56,6 +59,7 @@ const v2Alert = {
   name: "Database latency",
   message: "p99 above 2s",
   application: "payments",
+  object: null,
   component: "postgres",
   node_name: "db-07",
   site: "eu-west-1",
@@ -228,6 +232,43 @@ test("a Local Demo v2 alert's details are unchanged", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: "Open runbook" }),
   ).toHaveAttribute("href", runbook);
+});
+
+const viewAlertJson = async (page: Page) => {
+  await page.getByRole("button", { name: "View alert" }).click();
+  const json = page.getByRole("region", { name: "Current alert JSON" });
+  await expect(json).toBeVisible();
+  return JSON.parse(await json.innerText()) as Record<string, unknown>;
+};
+
+test("View alert leaves v2-only fields out of a v1 alert", async ({ page }) => {
+  // Requirements: REV-28; REV-77; alert operations 3 and 24; UI acceptance A6.
+  await setup(page);
+  await page.goto(`/tenants/${tenant}/alerts/${v1Id}`);
+  const v1 = await viewAlertJson(page);
+  expect(v1).toMatchObject({ schema_version: "v1", object: "cpu" });
+  for (const field of ["component", "site", "impact", "runbook_url", "name"])
+    expect(v1).not.toHaveProperty(field);
+  // Fields both versions have stay, null or not.
+  expect(v1).toMatchObject({ alert_rule_url: rule, assignee_id: null });
+});
+
+test("View alert leaves the v1-only object out of a v2 alert", async ({
+  page,
+}) => {
+  // Requirements: REV-28; REV-77; alert operations 3 and 24; UI acceptance A6.
+  await setup(page, "specific");
+  await page.goto(`/tenants/${tenant}/alerts/${v2Id}`);
+  const v2 = await viewAlertJson(page);
+  expect(v2).toMatchObject({
+    schema_version: "v2",
+    component: "postgres",
+    site: "eu-west-1",
+    impact: "Checkout slow",
+    runbook_url: runbook,
+    name: "Database latency",
+  });
+  expect(v2).not.toHaveProperty("object");
 });
 
 const editorChoices = async (page: Page) => {
