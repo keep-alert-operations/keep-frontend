@@ -1077,6 +1077,25 @@ function pageCount(
   return `${data.data.length}${data.next_cursor ? "+" : ""}`;
 }
 
+// Source fields only one schema version has (alert operations 3, REV-77). The
+// response holds the other version's as null; View alert leaves them out
+// (REV-28).
+const V1_ONLY_FIELDS = ["object"];
+const V2_ONLY_FIELDS = ["component", "site", "impact", "runbook_url", "name"];
+
+/** The alert as View alert shows it: without the other version's fields. */
+function alertJson(alert: RecordData) {
+  const hidden =
+    alert.schema_version === "v1"
+      ? V2_ONLY_FIELDS
+      : alert.schema_version === "v2"
+        ? V1_ONLY_FIELDS
+        : [];
+  return Object.fromEntries(
+    Object.entries(alert).filter(([key]) => !hidden.includes(key)),
+  );
+}
+
 function AlertDetail(scope: Scope & { id: string }) {
   const path = `${tenantPath(scope.tenant.id)}/alerts/${encodeURIComponent(scope.id)}`;
   const detail = useResource<RecordData>(path, scope.onDenied, scope.version);
@@ -2033,7 +2052,7 @@ function AlertDetail(scope: Scope & { id: string }) {
               </button>
             </div>
             <pre role="region" aria-label="Current alert JSON" tabIndex={0}>
-              {JSON.stringify(alert, null, 2)}
+              {JSON.stringify(alertJson(alert), null, 2)}
             </pre>
           </div>
         </dialog>
