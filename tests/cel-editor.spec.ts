@@ -235,6 +235,59 @@ test("keyboard completion announces its list and Tab dismisses it without trappi
   await expect(editor).toBeFocused();
 });
 
+// User request 2026-12-20: the shared CEL editor closes brackets and quotes
+// as a code editor does (preset operations, CEL autocomplete paragraph).
+test("brackets and quotes close themselves, closers step over and Backspace or undo removes an empty pair", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(`/tenants/${tenant}/alerts`);
+  const editor = page.getByLabel("CEL expression", { exact: true });
+  await expect(
+    page.getByRole("button", { name: "Run query", exact: true }),
+  ).toBeVisible();
+  await editor.fill("");
+  await editor.press("(");
+  await expect(editor).toHaveValue("()");
+  await editor.press("Backspace");
+  await expect(editor).toHaveValue("");
+
+  // Typed character by character, the expression ends with no doubled closers.
+  const source = `message.contains("it's") && severity in ['major']`;
+  await editor.pressSequentially(source);
+  await expect(editor).toHaveValue(source);
+
+  // No pair in front of a word or for an apostrophe after a word.
+  await editor.fill("severity");
+  await editor.press("Home");
+  await editor.press("(");
+  await expect(editor).toHaveValue("(severity");
+  await editor.fill("it");
+  await editor.press("End");
+  await editor.press("'");
+  await expect(editor).toHaveValue("it'");
+
+  // One undo step removes the whole pair.
+  await editor.fill("has");
+  await editor.press("End");
+  await editor.press("(");
+  await expect(editor).toHaveValue("has()");
+  await editor.press("Control+z");
+  await expect(editor).toHaveValue("has");
+
+  // A completed has() field keeps its single closing parenthesis.
+  await editor.press("(");
+  await editor.pressSequentially("sev");
+  await expect(page.getByRole("option", { name: /^severity/ })).toBeVisible();
+  await editor.press("Enter");
+  await expect(editor).toHaveValue("has(severity)");
+  expect(
+    await editor.evaluate(
+      (element: HTMLTextAreaElement) => element.selectionStart,
+    ),
+  ).toBe("has(severity)".length);
+});
+
 test("late validation cannot certify a changed draft and service failure preserves it", async ({
   page,
 }) => {

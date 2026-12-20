@@ -2,6 +2,7 @@
 
 import {
   type CSSProperties,
+  type KeyboardEvent,
   type ReactNode,
   useEffect,
   useId,
@@ -58,10 +59,12 @@ interface Choice {
   kind: string;
 }
 
-function currentToken(value: string, caret: number) {
+/** The quote of the string still open at the end of `text` ("" outside
+ * strings), and whether a backslash there escapes the next character. */
+function stringState(text: string) {
   let quote = "",
     escaped = false;
-  for (const character of value.slice(0, caret)) {
+  for (const character of text) {
     if (escaped) {
       escaped = false;
       continue;
@@ -74,7 +77,69 @@ function currentToken(value: string, caret: number) {
       if (character === quote) quote = "";
     } else if (character === '"' || character === "'") quote = character;
   }
+  return { quote, escaped };
+}
+
+const CLOSER: Record<string, string> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  '"': '"',
+  "'": "'",
+};
+// A pair is added only before the end, whitespace, a closer or a comma, so
+// typing "(" in front of a word does not leave a stray ")".
+const PAIR_BEFORE = /^[\s)\]},]?$/u;
+interface PairEdit {
+  from: number;
+  to: number;
+  text: string;
+  caret: number;
+}
+
+/**
+ * Code-editor pairing for a key pressed at a collapsed caret: an opening
+ * bracket or quote adds its closer with the caret between them, a closer
+ * steps over the same character, and Backspace inside an empty pair removes
+ * both. Nothing pairs inside a string (an apostrophe in "don't" stays one
+ * character) and a quote after a word or quote stays single. Null leaves the
+ * key to the browser.
+ */
+function pairEdit(value: string, caret: number, key: string): PairEdit | null {
+  const before = value.slice(0, caret),
+    next = value.charAt(caret);
+  if (key === "Backspace") {
+    const closer = CLOSER[before.slice(-1)];
+    return closer &&
+      next === closer &&
+      !stringState(value.slice(0, caret - 1)).quote
+      ? { from: caret - 1, to: caret + 1, text: "", caret: caret - 1 }
+      : null;
+  }
+  const { quote, escaped } = stringState(before),
+    step = { from: caret, to: caret, text: "", caret: caret + 1 },
+    pair = {
+      from: caret,
+      to: caret,
+      text: key + CLOSER[key],
+      caret: caret + 1,
+    };
+  if (key === '"' || key === "'") {
+    if (quote) return quote === key && !escaped && next === key ? step : null;
+    return PAIR_BEFORE.test(next) && !/[\p{L}\p{N}_"']$/u.test(before)
+      ? pair
+      : null;
+  }
   if (quote) return null;
+  if (key === "(" || key === "[" || key === "{")
+    return PAIR_BEFORE.test(next) ? pair : null;
+  if (key === ")" || key === "]" || key === "}")
+    return next === key ? step : null;
+  return null;
+}
+
+function currentToken(value: string, caret: number) {
+  if (stringState(value.slice(0, caret)).quote) return null;
   const token =
     /[A-Za-z_][A-Za-z0-9_.]*$/.exec(value.slice(0, caret))?.[0] ?? "";
   return { text: token, start: caret - token.length };
@@ -336,13 +401,53 @@ export function CelEditor({
     const closeHas =
       choice.kind === "Field" &&
       /\bhas\(\s*(?:alert\.)?[A-Za-z_]*$/.test(value.slice(0, start));
-    const text = closeHas ? `${choice.text})` : choice.text;
+    // A paired "has(" already has its ")": step over it instead of adding one.
+    const closed = closeHas && value.charAt(end) === ")";
+    const text = closeHas && !closed ? `${choice.text})` : choice.text;
     const source = value.slice(0, start) + text + value.slice(end);
-    const next = start + text.length;
+    const next = start + text.length + (closed ? 1 : 0);
     insertion.current = { source, position: next };
     onChange(source);
     setCaret(next);
     setOpen(choice.kind === "Function" && choice.label === "has");
+  }
+  /** Applies bracket and quote pairing; true when it handled the key. */
+  function pairKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const element = event.currentTarget,
+      caret = element.selectionStart;
+    if (
+      disabled ||
+      event.nativeEvent.isComposing ||
+      event.metaKey ||
+      // Ctrl+Alt is AltGr, which types brackets on some keyboard layouts.
+      (event.ctrlKey && !event.altKey) ||
+      caret !== element.selectionEnd
+    )
+      return false;
+    const edit = pairEdit(element.value, caret, event.key);
+    if (!edit) return false;
+    event.preventDefault();
+    const source =
+      element.value.slice(0, edit.from) +
+      edit.text +
+      element.value.slice(edit.to);
+    if (edit.from !== edit.to || edit.text) {
+      element.setSelectionRange(edit.from, edit.to);
+      // execCommand keeps the edit in the browser's undo history (Ctrl+Z
+      // removes a whole pair); assigning the value would clear that history.
+      const typed = edit.text
+        ? document.execCommand("insertText", false, edit.text)
+        : document.execCommand("delete");
+      if (!typed) {
+        insertion.current = { source, position: edit.caret };
+        onChange(source);
+      }
+    }
+    element.setSelectionRange(edit.caret, edit.caret);
+    setCaret(edit.caret);
+    setOpen(Boolean(currentToken(source, edit.caret)?.text));
+    setSelected(0);
+    return true;
   }
   async function validate() {
     if (disabled || tooLarge) return;
@@ -467,7 +572,7 @@ export function CelEditor({
           // Single-line bar: Enter runs instead of adding a line.
           event.preventDefault();
           if (onRun) onRun();
-        }
+        } else pairKey(event);
       }}
     />
   );
