@@ -617,7 +617,7 @@ A floating 12px-radius bar centred over the content, 30px from the bottom, in `b
 
 440px wide, 14px radius, 20px padding, `surface` with a `border` hairline over a navy scrim; 16px 600 title, 13.5px `ink-soft` copy, right-aligned actions.
 
-- **Alert JSON find bar (REV-28):** Ctrl+F in View alert opens a row under the dialog header with a `border` hairline below it: a 30px field up to 320px wide, the count in 12px `muted` Geist Mono with tabular figures, and 30px ghost buttons for previous, next and close. Every match takes a `primary-soft` ground with unchanged text; the current match is solid `primary` with `primary-text`, the "you are here" use of the One Blue Rule. The row stays on one line at narrow widths, where the field shrinks.
+- **Alert JSON find bar (REV-28):** Ctrl+F in View alert opens a popover in the top-right corner of the JSON, 10px under the header with its right edge in line with Close, so the JSON never moves (user decision, 2026-12-20). It is `surface` with a `border` hairline at 10px radius and the Popover shadow, and holds a 30px field up to 220px wide, the count in 12px `muted` Geist Mono with tabular figures, and 30px ghost buttons for previous, next and close. Every match takes a `primary-soft` ground with unchanged text; the current match is solid `primary` with `primary-text`, the "you are here" use of the One Blue Rule. The popover stays on one line at narrow widths, where the field shrinks and the popover covers the start of the first lines.
 
 ### Dashboard count panels
 

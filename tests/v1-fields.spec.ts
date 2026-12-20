@@ -297,10 +297,18 @@ test("Ctrl+F in View alert finds text in the JSON and Escape closes the bar firs
   const find = dialog.getByRole("search", { name: "Find in alert JSON" });
   await expect(find).toHaveCount(0);
 
+  const jsonBefore = await json.boundingBox();
+
   await page.keyboard.press("ControlOrMeta+f");
   const field = find.getByRole("textbox", { name: "Find in alert JSON" });
   await expect(field).toBeFocused();
   const count = find.getByRole("status");
+  // The bar floats in the dialog's top-right corner and the JSON stays put.
+  expect(await json.boundingBox()).toEqual(jsonBefore);
+  const bar = (await find.boundingBox())!;
+  const frame = (await dialog.boundingBox())!;
+  expect(frame.x + frame.width - (bar.x + bar.width)).toBeLessThan(24);
+  expect(bar.y - jsonBefore!.y).toBeLessThan(24);
 
   // Case-insensitive: status and display_status both hold "firing".
   await field.fill("Firing");

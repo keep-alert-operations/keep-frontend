@@ -1191,7 +1191,9 @@ function AlertJsonView({ text }: { text: string }) {
   parts.push(text.slice(at));
 
   return (
-    <>
+    // The bar floats in the top-right corner over the JSON, so opening it
+    // never moves the JSON.
+    <div className="ad-json-body">
       {finding && (
         <div
           className="ad-json-find"
@@ -1263,7 +1265,7 @@ function AlertJsonView({ text }: { text: string }) {
       <pre ref={pre} role="region" aria-label="Current alert JSON" tabIndex={0}>
         {parts}
       </pre>
-    </>
+    </div>
   );
 }
 
