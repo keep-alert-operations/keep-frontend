@@ -51,6 +51,7 @@ import {
  * carries a colored dot. REV-45 adds Assigned to me for the signed-in user.
  * REV-77: Global (v1) offers Error/Major/Warning, other tenants
  * Critical/High/Warning; `quickViewsFor` picks the tenant's views.
+ * REV-86 makes them multi-select (see `composeCel`).
  */
 export const QUICK_VIEWS = [
   { key: "all", label: "All", cel: "" },
@@ -73,6 +74,8 @@ export const QUICK_VIEWS = [
   },
 ] as const;
 export type QuickViewKey = (typeof QUICK_VIEWS)[number]["key"];
+/** The selected quick views in bar order; empty means All (REV-86). */
+export type QuickSelection = readonly Exclude<QuickViewKey, "all">[];
 const SEVERITY_VIEWS = new Set<string>([
   "critical",
   "error",
@@ -80,6 +83,9 @@ const SEVERITY_VIEWS = new Set<string>([
   "major",
   "warning",
 ]);
+/** The bar's groups, which its dividers separate: severity, status, assignee. */
+const viewGroup = (key: QuickViewKey) =>
+  SEVERITY_VIEWS.has(key) ? "severity" : key === "mine" ? "assignee" : "status";
 /** The quick views shown in a tenant of `kind`, in bar order. */
 export function quickViewsFor(kind: string | undefined) {
   const severities = alertVocabulary(kind).severities;
@@ -88,11 +94,55 @@ export function quickViewsFor(kind: string | undefined) {
   );
 }
 
-/** `me` is the signed-in principal ID, used by Assigned to me. */
-export function composeCel(base: string, key: QuickViewKey, me: string) {
-  const view = QUICK_VIEWS.find((item) => item.key === key);
-  const cel = typeof view?.cel === "function" ? view.cel(me) : view?.cel;
-  return cel ? `(${base}) && (${cel})` : base;
+/**
+ * The applied CEL narrowed by the selected quick views (REV-86): views of one
+ * group joined with OR, each group ANDed onto `base`, in bar order whatever
+ * the order of clicks. `me` is the signed-in principal ID, used by Assigned
+ * to me.
+ */
+export function composeCel(
+  base: string,
+  selection: QuickSelection,
+  me: string,
+) {
+  const groups = new Map<string, string[]>();
+  for (const view of QUICK_VIEWS) {
+    if (view.key === "all" || !selection.includes(view.key)) continue;
+    const cel = typeof view.cel === "function" ? view.cel(me) : view.cel;
+    const group = viewGroup(view.key);
+    groups.set(group, [...(groups.get(group) ?? []), cel]);
+  }
+  if (!groups.size) return base;
+  const parts = [...groups.values()].map((cels) =>
+    cels.length === 1 ? cels[0] : cels.map((cel) => `(${cel})`).join(" || "),
+  );
+  return [base, ...parts].map((part) => `(${part})`).join(" && ");
+}
+
+/**
+ * The selection after pressing `key`: All clears it (REV-86); any other view
+ * is added, or removed when it was selected (REV-45).
+ */
+export function toggleQuickView(
+  selection: QuickSelection,
+  key: QuickViewKey,
+): QuickSelection {
+  if (key === "all") return [];
+  const next = selection.includes(key)
+    ? selection.filter((item) => item !== key)
+    : [...selection, key];
+  return QUICK_VIEWS.flatMap((view) =>
+    view.key !== "all" && next.includes(view.key) ? [view.key] : [],
+  );
+}
+
+/** The selected views' labels, such as "Critical, Firing"; empty for All. */
+export function quickViewLabel(selection: QuickSelection) {
+  return QUICK_VIEWS.filter(
+    (view) => view.key !== "all" && selection.includes(view.key),
+  )
+    .map((view) => view.label)
+    .join(", ");
 }
 
 /**
@@ -127,12 +177,13 @@ export function useQuickViewCounts(
       }
       busy = true;
       try {
+        // Each view counts on its own, whatever is selected (REV-86).
         const queries = quickViewsFor(current.current.tenant.kind).map(
           (view) => ({
             id: view.key,
             cel: composeCel(
               base!,
-              view.key,
+              view.key === "all" ? [] : [view.key],
               current.current.session.principal.id,
             ),
             q,
@@ -211,8 +262,8 @@ export function QuickViews({
 }: {
   /** Tenant kind; Global shows the v1 severity views (REV-77). */
   kind: string;
-  value: QuickViewKey;
-  onChange: (value: QuickViewKey) => void;
+  value: QuickSelection;
+  onChange: (value: QuickSelection) => void;
   counts?: Partial<Record<QuickViewKey, string>>;
   hidden?: string;
   includeSuppressed: boolean;
@@ -229,32 +280,40 @@ export function QuickViews({
         title="Quick views are not saved"
         className="quick-view-group"
       >
-        {quickViewsFor(kind).map((view) => (
-          <Fragment key={view.key}>
-            {(view.key === "firing" || view.key === "mine") && (
-              <span className="qv-div" aria-hidden="true" />
-            )}
-            <button
-              type="button"
-              className={`qv ${value === view.key ? "qv-on" : ""}`}
-              aria-pressed={value === view.key}
-              aria-label={view.label}
-              disabled={disabled}
-              // Pressing the selected view again returns to All (REV-45).
-              onClick={() => onChange(value === view.key ? "all" : view.key)}
-            >
-              {view.key !== "all" && view.key !== "mine" && (
-                <span className={`qv-dot qv-${view.key}`} aria-hidden="true" />
+        {quickViewsFor(kind).map((view) => {
+          const on =
+            view.key === "all" ? value.length === 0 : value.includes(view.key);
+          return (
+            <Fragment key={view.key}>
+              {(view.key === "firing" || view.key === "mine") && (
+                <span className="qv-div" aria-hidden="true" />
               )}
-              {view.label}
-              {counts?.[view.key] !== undefined && (
-                <span className="qv-count">
-                  {BigInt(counts[view.key]!).toLocaleString()}
-                </span>
-              )}
-            </button>
-          </Fragment>
-        ))}
+              <button
+                type="button"
+                className={`qv ${on ? "qv-on" : ""}`}
+                aria-pressed={on}
+                aria-label={view.label}
+                disabled={disabled}
+                // Several views can be on (REV-86); pressing one again turns it
+                // off, and with none left All is on (REV-45).
+                onClick={() => onChange(toggleQuickView(value, view.key))}
+              >
+                {view.key !== "all" && view.key !== "mine" && (
+                  <span
+                    className={`qv-dot qv-${view.key}`}
+                    aria-hidden="true"
+                  />
+                )}
+                {view.label}
+                {counts?.[view.key] !== undefined && (
+                  <span className="qv-count">
+                    {BigInt(counts[view.key]!).toLocaleString()}
+                  </span>
+                )}
+              </button>
+            </Fragment>
+          );
+        })}
       </div>
       {/* One right-aligned cluster, so Include suppressed stays beside the view controls. */}
       <div className="quick-view-end">

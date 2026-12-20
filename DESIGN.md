@@ -555,7 +555,7 @@ Quiet white controls with one blue voice.
 
 - **Style:** the light “quiet text” filters the user chose (REV-43): borderless 30px buttons at 8px radius in `muted` 13px 500, with the count in 12px 400 tabular `subtle`; hover is `line` with `text`. “Quick views are not saved” is the group's tooltip, not visible copy.
 - **Dots:** every view but All leads with a 6px dot: Critical `critical-mark`, High `high-mark`, Warning `amber-mark`, Firing `critical`, Acknowledged `primary`, Resolved `ok`. Global holds only v1 alerts, so its severity views are Error `critical-mark`, Major `high-mark` and Warning `amber-mark` (REV-77). A 1px `input-border` divider separates the severity views from the status views, and another sets off Assigned to me (REV-45), which has no dot. There is no Active view.
-- **Selected:** `primary-soft` ground with `accent` label and count. Pressing the selected view again returns to All (REV-45).
+- **Selected:** `primary-soft` ground with `accent` label and count. Several views can be selected at once (REV-86): views between two dividers combine with OR, the groups with AND. Pressing a selected view turns it off; All is selected when nothing else is, and pressing it clears the others.
 
 ### Chips
 
