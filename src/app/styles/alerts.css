@@ -425,10 +425,6 @@
 .alert-results.alert-dragging a {
   cursor: default;
 }
-/* Keep an open row menu above the following rows and the sticky header. */
-.alert-results .arow:has(.menu-pop) {
-  z-index: 4;
-}
 .alert-results .ago {
   font-size: 13px;
   color: var(--ink-soft);
@@ -444,6 +440,11 @@
 .alert-link-row {
   position: relative;
   isolation: isolate;
+}
+/* Keep an open row menu above the following rows, their links and the
+   sticky header. */
+.alert-link-row:has(.menu-pop) {
+  z-index: 4;
 }
 .alert-row-link::after {
   content: "";

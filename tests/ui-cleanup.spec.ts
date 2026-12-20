@@ -209,3 +209,59 @@ test("the presets list has no revision column and relative modification times", 
     40,
   );
 });
+
+test("a preset row's ⋯ menu stays usable where it covers the next row", async ({
+  page,
+}) => {
+  /* Requirements: preset operations 7, 12.
+   * The open menu draws over the row below; its items, not that row's link,
+   * take the click. */
+  await setup(page);
+  await page.route(
+    (url) =>
+      url.pathname.startsWith("/api/") && url.pathname.endsWith("/presets"),
+    (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            {
+              id: presetId,
+              name: "Payments on-call",
+              cel: 'application == "payments"',
+              revision: "12",
+              updated_by: "reviewer",
+              updated_at: "2026-10-26T10:00:00Z",
+            },
+            {
+              id: "00000000-0000-4000-8000-000000000004",
+              name: "Storage on-call",
+              cel: 'application == "storage"',
+              revision: "3",
+              updated_by: "reviewer",
+              updated_at: "2026-10-26T09:00:00Z",
+            },
+          ],
+          next_cursor: null,
+        },
+      }),
+  );
+  await page.goto(`/tenants/${tenant}/presets`);
+  const table = page.getByRole("table", { name: "Presets", exact: true });
+  const first = table.getByRole("row", { name: /Payments on-call/ });
+  await expect(
+    table.getByRole("row", { name: /Storage on-call/ }),
+  ).toBeVisible();
+  // The row actions show on hover.
+  await first.hover();
+  await first
+    .getByRole("button", { name: "More actions for Payments on-call" })
+    .click();
+  await page
+    .getByRole("menu", { name: "More actions for Payments on-call" })
+    .getByRole("menuitem", { name: "Dashboard references" })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Dashboards using “Payments on-call”" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(`/tenants/${tenant}/presets`);
+});
