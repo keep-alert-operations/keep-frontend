@@ -1,11 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /*
- * Requirements: REV-45; REV-77; preset operations 6.
+ * Requirements: REV-45; REV-77; REV-86; preset operations 6.
  * The Assigned to me quick view filters on the signed-in principal's ID,
  * counts like the other views and is never saved. Pressing the selected
- * view again returns to All. The tenant is Global, so its alert is v1 and
- * its severity views are Error, Major and Warning (REV-77).
+ * view again turns it off; with none left All is on. Several views can be on
+ * at once: views of one group combine with OR, groups with AND (REV-86). The
+ * tenant is Global, so its alert is v1 and its severity views are Error,
+ * Major and Warning (REV-77).
  */
 
 const tenant = "00000000-0000-4000-8000-000000000001";
@@ -164,4 +166,93 @@ test("Assigned to me narrows saved preset results without saving", async ({
   expect(posts.some((post) => post.path.endsWith(`/presets/${presetId}`))).toBe(
     false,
   );
+});
+
+const error = 'severity == "error"',
+  major = 'severity == "major"',
+  firing = 'display_status == "firing"';
+
+test("several quick views combine on the Feed: OR within a group, AND across groups", async ({
+  page,
+}) => {
+  const { feeds, posts } = await setup(page);
+  await page.goto(`/tenants/${tenant}/alerts`);
+  const group = page.getByRole("group", { name: "Quick views, not saved" });
+  const button = (name: string) =>
+    group.getByRole("button", { name, exact: true });
+  const all = button("All");
+  // Clicked out of bar order: the CEL still follows the bar.
+  for (const name of ["Assigned to me", "Firing", "Major", "Error"])
+    await button(name).click();
+  for (const name of ["Error", "Major", "Firing", "Assigned to me"])
+    await expect(button(name)).toHaveAttribute("aria-pressed", "true");
+  await expect(button("Warning")).toHaveAttribute("aria-pressed", "false");
+  await expect(all).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(() => feeds.at(-1)?.get("cel"))
+    .toBe(`(true) && ((${error}) || (${major})) && (${firing}) && (${mine})`);
+
+  // Pressing a selected view turns off only that view.
+  await button("Error").click();
+  await expect(button("Error")).toHaveAttribute("aria-pressed", "false");
+  await expect(button("Major")).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(() => feeds.at(-1)?.get("cel"))
+    .toBe(`(true) && (${major}) && (${firing}) && (${mine})`);
+
+  // All turns every view off.
+  await all.click();
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  for (const name of ["Major", "Firing", "Assigned to me"])
+    await expect(button(name)).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => feeds.at(-1)?.get("cel")).toBe("true");
+
+  // Each view still counts on its own, whatever is selected.
+  for (const counts of posts.filter((post) =>
+    post.path.endsWith("/alerts/counts"),
+  ))
+    expect(counts.body.queries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "all", cel: "true" }),
+        expect.objectContaining({ id: "error", cel: `(true) && (${error})` }),
+        expect.objectContaining({ id: "firing", cel: `(true) && (${firing})` }),
+      ]),
+    );
+});
+
+test("several quick views narrow saved preset results and the editor preview without saving", async ({
+  page,
+}) => {
+  const { posts } = await setup(page);
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() !== "GET" &&
+      new URL(request.url()).pathname.endsWith(`/presets/${presetId}`)
+    )
+      writes.push(request.method());
+  });
+  let since = 0;
+  const previewCel = () =>
+    posts
+      .slice(since)
+      .filter((post) => post.path.endsWith("/presets/preview"))
+      .at(-1)?.body.cel;
+  const combined = `(application == "payments") && ((${error}) || (${major})) && (${firing})`;
+  const pick = async () => {
+    const group = page.getByRole("group", { name: "Quick views, not saved" });
+    for (const name of ["Error", "Major", "Firing"])
+      await group.getByRole("button", { name, exact: true }).click();
+  };
+
+  await page.goto(`/tenants/${tenant}/presets/${presetId}`);
+  await pick();
+  await expect.poll(previewCel).toBe(combined);
+
+  since = posts.length;
+  await page.goto(`/tenants/${tenant}/presets/${presetId}/edit`);
+  await expect.poll(previewCel).toBe('application == "payments"');
+  await pick();
+  await expect.poll(previewCel).toBe(combined);
+  expect(writes).toEqual([]);
 });

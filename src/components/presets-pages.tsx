@@ -30,9 +30,15 @@ import {
   composeCel,
   QuickViews,
   useQuickViewCounts,
-  type QuickViewKey,
+  type QuickSelection,
 } from "./alert-table";
 import { rememberAlertList } from "./alerts";
+
+/** Empty-results text while quick views narrow a preset (REV-86). */
+const quickEmpty = (quick: QuickSelection) =>
+  quick.length > 1
+    ? "Nothing in these quick views right now."
+    : "Nothing in this quick view right now.";
 import {
   AlertGroups,
   GROUP_PAGE,
@@ -749,7 +755,7 @@ function PresetResults({
   reload: () => void;
   stale: boolean;
 }) {
-  const [quick, setQuick] = useState<QuickViewKey>("all"),
+  const [quick, setQuick] = useState<QuickSelection>([]),
     [suppressed, setSuppressed] = useState(false),
     [search, setSearch] = useState(""),
     [cursor, setCursor] = useState<string | null>(null),
@@ -791,7 +797,7 @@ function PresetResults({
     setQuickSort(null);
     setGroupOverride(undefined);
   }, [preset.id, preset.revision]);
-  const savedView = quick === "all" && !quickSort;
+  const savedView = quick.length === 0 && !quickSort;
   const groupRequest =
     savedView && groupOverride === undefined
       ? { preset_id: preset.id, expected_revision: preset.revision }
@@ -837,7 +843,7 @@ function PresetResults({
   // Saved "All" uses the saved preview (observed revision); quick views are
   // transient candidates built from the saved definition.
   const body =
-    quick === "all" && !quickSort
+    quick.length === 0 && !quickSort
       ? {
           preset_id: preset.id,
           expected_revision: preset.revision,
@@ -1231,8 +1237,8 @@ function PresetResults({
                 <p>
                   {q
                     ? `Nothing in this preset matches “${q}”.`
-                    : quick !== "all"
-                      ? "Nothing in this quick view right now."
+                    : quick.length
+                      ? quickEmpty(quick)
                       : "No current alerts match this preset."}
                 </p>
               </>
@@ -1289,8 +1295,8 @@ function PresetResults({
                   <p>
                     {q
                       ? `Nothing in this preset matches “${q}”.`
-                      : quick !== "all"
-                        ? "Nothing in this quick view right now."
+                      : quick.length
+                        ? quickEmpty(quick)
                         : "No current alerts match this preset."}
                   </p>
                 </>

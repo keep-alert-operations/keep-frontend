@@ -52,9 +52,9 @@ import {
   BulkBar,
   QuickViews,
   composeCel,
-  quickViewsFor,
+  quickViewLabel,
   useQuickViewCounts,
-  type QuickViewKey,
+  type QuickSelection,
 } from "./alert-table";
 import {
   useAssistantReports,
@@ -139,7 +139,7 @@ export function AlertFeed(scope: Scope) {
   // "Show in Feed" from the assistant (REV-79) opens the Feed with that CEL as
   // a temporary view: nothing is saved and the address stays the plain Feed.
   const showRequest = assistant.feedRequest;
-  const [quickView, setQuickView] = useState<QuickViewKey>("all");
+  const [quickView, setQuickView] = useState<QuickSelection>([]);
   const [cel, setCel] = useState(showRequest?.cel ?? "true"),
     [q, setQ] = useState(""),
     [suppressed, setSuppressed] = useState(
@@ -213,7 +213,7 @@ export function AlertFeed(scope: Scope) {
       q: "",
       include_suppressed: showRequest.include_suppressed,
     });
-    setQuickView("all");
+    setQuickView([]);
     setCursor(null);
     setPageIndex(0);
     setSelection(new Map());
@@ -279,15 +279,13 @@ export function AlertFeed(scope: Scope) {
   const first = pageIndex * limit + 1;
   const total = feed.data?.meta?.total;
   const stale = Boolean(cursor) && scope.version !== snapshotVersion;
-  // The assistant sees the applied view, quick view included (REV-79).
+  // The assistant sees the applied view, quick views included (REV-79).
   const viewCel = composeCel(
     applied.cel,
     quickView,
     scope.session.principal.id,
   );
-  const viewLabel = quickViewsFor(scope.tenant.kind).find(
-    (view) => view.key === quickView && view.key !== "all",
-  )?.label;
+  const viewLabel = quickViewLabel(quickView);
   const viewTotal = showGroups ? grouped.meta?.total : total;
   useEffect(() => {
     reportFeed({

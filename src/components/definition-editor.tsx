@@ -31,7 +31,7 @@ import {
   composeCel,
   QuickViews,
   useQuickViewCounts,
-  type QuickViewKey,
+  type QuickSelection,
 } from "./alert-table";
 import {
   groupFieldsFor,
@@ -197,7 +197,7 @@ export function PresetEditor({
     [groupBy, setGroupBy] = useState<GroupField | null>(initial.group_by),
     [noisy, setNoisy] = useState(initial.noisy);
   const [previewCel, setPreviewCel] = useState(initial.cel);
-  const [quick, setQuick] = useState<QuickViewKey>("all"),
+  const [quick, setQuick] = useState<QuickSelection>([]),
     [suppressed, setSuppressed] = useState(false);
   const [tab, setTab] = useState<SettingsTab>("filter"),
     [celValid, setCelValid] = useState<boolean | undefined>();
@@ -278,7 +278,7 @@ export function PresetEditor({
     if (!savedKey) return;
     const [savedCel, savedSort, savedColumns, view, include] = JSON.parse(
       savedKey,
-    ) as [string, SortItem[], string[], QuickViewKey, boolean];
+    ) as [string, SortItem[], string[], QuickSelection, boolean];
     const controller = new AbortController();
     setSavedTotal(undefined);
     previewTotal(
