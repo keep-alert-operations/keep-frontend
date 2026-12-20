@@ -36,6 +36,12 @@ const dashboard = {
     },
   ],
 };
+/** A list row shows its actions on hover, as for a pointer user. */
+async function openRowMenu(page: Page, name: string) {
+  await page.getByRole("row").filter({ hasText: name }).hover();
+  await page.getByRole("button", { name: `More actions for ${name}` }).click();
+}
+
 async function setup(page: Page, section = "presets", role = "edit") {
   await page.route("**/auth/session", (route) =>
     route.fulfill({
@@ -315,51 +321,428 @@ test("saved results use the saved preview while quick views and counts use candi
   ).toBeVisible();
 });
 
-test("preset deletion confirms by name and sends revision headers", async ({
+/* Delete preset dialog (REV-88): references rows and their revision. */
+const referenceRevision = "a".repeat(64),
+  changedRevision = "b".repeat(64),
+  emptyRevision = "c".repeat(64);
+const nocWall = "00000000-0000-4000-8000-000000000041",
+  overview = "00000000-0000-4000-8000-000000000042";
+const reference = (
+  dashboardId: string,
+  dashboardName: string,
+  panel: string,
+  title: string | null,
+  type: string,
+) => ({
+  dashboard_id: dashboardId,
+  dashboard_name: dashboardName,
+  panel_id: `00000000-0000-4000-8000-0000000000${panel}`,
+  panel_title: title,
+  panel_type: type,
+});
+const usedBy = [
+  reference(
+    overview,
+    "Payments overview",
+    "53",
+    "Checkout incidents",
+    "incident_count",
+  ),
+  reference(nocWall, "NOC wall", "51", null, "count"),
+  reference(nocWall, "NOC wall", "52", "Latest criticals", "table"),
+];
+const referencesBody = (rows: object[], revision: string) => ({
+  data: rows,
+  meta: { total: String(rows.length), reference_revision: revision },
+  next_cursor: null,
+});
+const deleteReceipt = (presetIdValue: string, removed: string) => ({
+  data: {
+    id: presetIdValue,
+    deleted: true,
+    revision: "9007199254741000",
+    removed_panels: removed,
+    dashboards:
+      removed === "0"
+        ? []
+        : [
+            { id: nocWall, revision: "5" },
+            { id: overview, revision: "8" },
+          ],
+  },
+});
+const unavailable = {
+  status: 503,
+  json: { error: { code: "unavailable", message: "Service unavailable" } },
+};
+
+test("preset deletion lists the panels it removes and sends revision headers", async ({
   page,
 }) => {
+  // Requirements: REV-88; presets 13 and 16.
   await setup(page);
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const pages: (string | null)[] = [];
+  await page.route("**/api/tenants/*/presets/*/references*", async (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    pages.push(cursor);
+    await held;
+    // Two pages: the dialog reads every page before enabling Delete. The read
+    // held while the dialog was cancelled is already aborted, hence the catch.
+    return route
+      .fulfill({
+        json: cursor
+          ? referencesBody(usedBy.slice(2), referenceRevision)
+          : {
+              ...referencesBody(usedBy.slice(0, 2), referenceRevision),
+              next_cursor: "page-2",
+            },
+      })
+      .catch(() => {});
+  });
   let deleted: Record<string, string> | undefined;
   await page.route(`**/api/tenants/*/presets/${id}`, (route) => {
     if (route.request().method() === "DELETE") {
       deleted = route.request().headers();
-      return route.fulfill({
-        status: 409,
-        json: {
-          error: {
-            code: "preset_in_use",
-            message: "Dashboards still use this preset",
-          },
-        },
-      });
+      return route.fulfill({ json: deleteReceipt(id, "3") });
     }
     return route.fulfill({ json: { data: preset } });
   });
   await page.goto(`/tenants/${tenant}/presets/${id}`);
-  await page
-    .getByRole("button", { name: "More preset actions", exact: true })
-    .click();
+  const menu = page.getByRole("button", {
+    name: "More preset actions",
+    exact: true,
+  });
+  await menu.click();
   await page.getByRole("menuitem", { name: "Delete preset" }).click();
   const confirm = page.getByRole("alertdialog", {
     name: `Delete preset “${preset.name}”?`,
   });
   await expect(confirm).toBeVisible();
-  await confirm.getByRole("button", { name: "Cancel" }).click();
-  expect(deleted).toBeUndefined();
-  await page
-    .getByRole("button", { name: "More preset actions", exact: true })
-    .click();
-  await page.getByRole("menuitem", { name: "Delete preset" }).click();
-  await confirm.getByRole("button", { name: "Delete preset" }).click();
   await expect(
-    page.getByText("Dashboards still use this preset", { exact: false }),
+    confirm.getByText("Checking which dashboards use this preset…"),
+  ).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(
+    confirm.getByRole("button", { name: "Delete preset" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  expect(deleted).toBeUndefined();
+  release();
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Delete preset" }).click();
+  await expect(
+    confirm.getByText(
+      "2 dashboards use this preset. Deleting it also removes these 3 panels, for everyone in Global:",
+    ),
+  ).toBeVisible();
+  expect(pages).toContain("page-2");
+  const dashboards = confirm
+    .getByRole("list", { name: "Dashboards that use this preset" })
+    .locator(":scope > li");
+  await expect(dashboards).toHaveCount(2);
+  await expect(dashboards.nth(0)).toContainText("NOC wall");
+  await expect(dashboards.nth(0)).toContainText("2 panels");
+  await expect(dashboards.nth(0)).toContainText(`${preset.name}· Count`);
+  await expect(dashboards.nth(0)).toContainText("Latest criticals· Table");
+  await expect(dashboards.nth(1)).toContainText("Payments overview");
+  await expect(dashboards.nth(1)).toContainText(
+    "Checkout incidents· Incident count",
+  );
+  const link = confirm.getByRole("link", { name: /^NOC wall/ });
+  await expect(link).toHaveAttribute(
+    "href",
+    `/tenants/${tenant}/dashboards/${nocWall}`,
+  );
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await confirm
+    .getByRole("button", { name: "Delete preset and 3 panels" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/tenants/${tenant}/presets$`));
+  await expect(
+    page.getByRole("status").filter({
+      hasText: `Deleted “${preset.name}” and removed 3 panels from NOC wall and Payments overview.`,
+    }),
   ).toBeVisible();
   expect(deleted?.["if-match"]).toBe(`"${preset.revision}"`);
   expect(deleted?.["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
   expect(deleted?.["x-csrf-token"]).toBe("history-csrf");
+  expect(deleted?.["if-references-match"]).toBe(`"${referenceRevision}"`);
+});
+
+test("preset deletion reloads the list when panels change before Delete", async ({
+  page,
+}) => {
+  // Requirements: REV-88; presets 13 and 16.
+  await setup(page);
+  let current = referencesBody(usedBy.slice(1, 2), referenceRevision);
+  await page.route("**/api/tenants/*/presets/*/references*", (route) =>
+    route.fulfill({ json: current }),
+  );
+  const deletes: Record<string, string>[] = [];
+  await page.route(`**/api/tenants/*/presets/${presetId}`, (route) => {
+    if (route.request().method() !== "DELETE")
+      return route.fulfill({ json: { data: { ...preset, id: presetId } } });
+    deletes.push(route.request().headers());
+    if (deletes.length === 1) {
+      current = referencesBody(usedBy.slice(1), changedRevision);
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "references_changed",
+            message: "The panels using this preset changed",
+            fields: {
+              reference_count: "2",
+              reference_revision: changedRevision,
+            },
+          },
+        },
+      });
+    }
+    return route.fulfill({ json: deleteReceipt(presetId, "2") });
+  });
+  await page.goto(`/tenants/${tenant}/presets`);
+  await openRowMenu(page, preset.name);
+  await page.getByRole("menuitem", { name: "Delete preset" }).click();
+  const confirm = page.getByRole("alertdialog", {
+    name: `Delete preset “${preset.name}”?`,
+  });
+  await confirm
+    .getByRole("button", { name: "Delete preset and 1 panel" })
+    .click();
   await expect(
-    page.getByRole("button", { name: "View dashboard references" }),
+    confirm.getByText(
+      "Another panel started using this preset while this was open. Nothing was deleted. Check the list, then delete again.",
+    ),
   ).toBeVisible();
+  const added = confirm
+    .locator("li")
+    .filter({ hasText: "Latest criticals" })
+    .last();
+  await expect(added.getByText("New", { exact: true })).toBeVisible();
+  await expect(
+    confirm.locator("li").filter({ hasText: "Current preset· Count" }).last(),
+  ).not.toContainText("New");
+  await expect(page).toHaveURL(new RegExp(`/tenants/${tenant}/presets$`));
+  expect(deletes).toHaveLength(1);
+  expect(deletes[0]["if-references-match"]).toBe(`"${referenceRevision}"`);
+  await confirm
+    .getByRole("button", { name: "Delete preset and 2 panels" })
+    .click();
+  await expect(confirm).toHaveCount(0);
+  expect(deletes[1]["if-references-match"]).toBe(`"${changedRevision}"`);
+  expect(deletes[1]["idempotency-key"]).not.toBe(deletes[0]["idempotency-key"]);
+});
+
+test("preset deletion stays off while its references can't be read", async ({
+  page,
+}) => {
+  // Requirements: REV-88; presets 13 and 16.
+  await setup(page);
+  // Reads fail until Try again (a development mount may read twice).
+  let failing = true,
+    reads = 0;
+  await page.route("**/api/tenants/*/presets/*/references*", (route) => {
+    reads++;
+    return failing
+      ? route.fulfill(unavailable)
+      : route.fulfill({
+          json: referencesBody(usedBy.slice(1, 2), referenceRevision),
+        });
+  });
+  let deleted = false;
+  await page.route(`**/api/tenants/*/presets/${presetId}`, (route) => {
+    if (route.request().method() === "DELETE") deleted = true;
+    return route.fulfill({ json: { data: { ...preset, id: presetId } } });
+  });
+  await page.goto(`/tenants/${tenant}/presets`);
+  await openRowMenu(page, preset.name);
+  await page.getByRole("menuitem", { name: "Delete preset" }).click();
+  const confirm = page.getByRole("alertdialog", {
+    name: `Delete preset “${preset.name}”?`,
+  });
+  await expect(
+    confirm.getByRole("alert").filter({
+      hasText:
+        "Couldn’t check which dashboards use this preset. Nothing was deleted.",
+    }),
+  ).toBeVisible();
+  await expect(
+    confirm.getByRole("button", { name: "Delete preset" }),
+  ).toBeDisabled();
+  const failed = reads;
+  failing = false;
+  await confirm.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    confirm.getByRole("button", { name: "Delete preset and 1 panel" }),
+  ).toBeEnabled();
+  expect(reads).toBe(failed + 1);
+  expect(deleted).toBe(false);
+});
+
+test("preset deletion retries an unknown outcome with the same command and drops it on close", async ({
+  page,
+}) => {
+  // Requirements: REV-88; presets 13 and 16.
+  await setup(page);
+  await page.route("**/api/tenants/*/presets/*/references*", (route) =>
+    route.fulfill({
+      json: referencesBody(usedBy.slice(1, 2), referenceRevision),
+    }),
+  );
+  const deletes: Record<string, string>[] = [];
+  await page.route(`**/api/tenants/*/presets/${presetId}`, (route) => {
+    if (route.request().method() !== "DELETE")
+      return route.fulfill({ json: { data: { ...preset, id: presetId } } });
+    deletes.push(route.request().headers());
+    return deletes.length < 3
+      ? route.fulfill(unavailable)
+      : route.fulfill({ json: deleteReceipt(presetId, "1") });
+  });
+  await page.goto(`/tenants/${tenant}/presets`);
+  const open = async () => {
+    await openRowMenu(page, preset.name);
+    await page.getByRole("menuitem", { name: "Delete preset" }).click();
+  };
+  const confirm = page.getByRole("alertdialog", {
+    name: `Delete preset “${preset.name}”?`,
+  });
+  await open();
+  await confirm
+    .getByRole("button", { name: "Delete preset and 1 panel" })
+    .click();
+  await expect(
+    confirm.getByText("The outcome is uncertain.", { exact: false }),
+  ).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Retry" })).toBeEnabled();
+  // Closing drops the pending command: the next delete is a new command.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await open();
+  await confirm
+    .getByRole("button", { name: "Delete preset and 1 panel" })
+    .click();
+  await expect(confirm.getByRole("button", { name: "Retry" })).toBeEnabled();
+  await confirm.getByRole("button", { name: "Retry" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(
+    page.getByRole("status").filter({
+      hasText: `Deleted “${preset.name}” and removed 1 panel from NOC wall.`,
+    }),
+  ).toBeVisible();
+  expect(deletes).toHaveLength(3);
+  expect(deletes[1]["idempotency-key"]).not.toBe(deletes[0]["idempotency-key"]);
+  expect(deletes[2]["idempotency-key"]).toBe(deletes[1]["idempotency-key"]);
+  expect(deletes[2]["if-match"]).toBe(deletes[1]["if-match"]);
+  expect(deletes[2]["if-references-match"]).toBe(`"${referenceRevision}"`);
+});
+
+test("preset deletion rereads the preset after a newer revision refuses it", async ({
+  page,
+}) => {
+  // Requirements: REV-88; presets 13 and 17.
+  await setup(page);
+  await page.route("**/api/tenants/*/presets/*/references*", (route) =>
+    route.fulfill({
+      json: referencesBody(usedBy.slice(1, 2), referenceRevision),
+    }),
+  );
+  const newer = "9007199254741001";
+  const deletes: Record<string, string>[] = [];
+  await page.route(`**/api/tenants/*/presets/${presetId}`, (route) => {
+    if (route.request().method() !== "DELETE")
+      return route.fulfill({
+        json: {
+          data: {
+            ...preset,
+            id: presetId,
+            revision: deletes.length ? newer : preset.revision,
+          },
+        },
+      });
+    deletes.push(route.request().headers());
+    return deletes.length === 1
+      ? route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "revision_conflict",
+              message: "A newer shared revision exists",
+            },
+          },
+        })
+      : route.fulfill({ json: deleteReceipt(presetId, "1") });
+  });
+  await page.goto(`/tenants/${tenant}/presets`);
+  await openRowMenu(page, preset.name);
+  await page.getByRole("menuitem", { name: "Delete preset" }).click();
+  const confirm = page.getByRole("alertdialog", {
+    name: `Delete preset “${preset.name}”?`,
+  });
+  const remove = confirm.getByRole("button", {
+    name: "Delete preset and 1 panel",
+  });
+  await remove.click();
+  await expect(
+    confirm.getByText("A newer shared revision exists", { exact: false }),
+  ).toBeVisible();
+  await expect(remove).toBeEnabled();
+  await remove.click();
+  await expect(confirm).toHaveCount(0);
+  expect(deletes).toHaveLength(2);
+  expect(deletes[0]["if-match"]).toBe(`"${preset.revision}"`);
+  expect(deletes[1]["if-match"]).toBe(`"${newer}"`);
+  expect(deletes[1]["idempotency-key"]).not.toBe(deletes[0]["idempotency-key"]);
+});
+
+test("deleting an unused preset keeps the plain dialog and still sends the reference revision", async ({
+  page,
+}) => {
+  // Requirements: REV-88; presets 13 and 16.
+  await setup(page);
+  await page.route("**/api/tenants/*/presets/*/references*", (route) =>
+    route.fulfill({ json: referencesBody([], emptyRevision) }),
+  );
+  let deleted: Record<string, string> | undefined;
+  await page.route(`**/api/tenants/*/presets/${presetId}`, (route) => {
+    if (route.request().method() === "DELETE") {
+      deleted = route.request().headers();
+      return route.fulfill({ json: deleteReceipt(presetId, "0") });
+    }
+    return route.fulfill({ json: { data: { ...preset, id: presetId } } });
+  });
+  await page.goto(`/tenants/${tenant}/presets`);
+  await openRowMenu(page, preset.name);
+  await page.getByRole("menuitem", { name: "Delete preset" }).click();
+  const confirm = page.getByRole("alertdialog", {
+    name: `Delete preset “${preset.name}”?`,
+  });
+  await expect(
+    confirm.getByText(
+      "It is removed for everyone in Global. Retained history stays readable; there is no undelete.",
+    ),
+  ).toBeVisible();
+  await expect(
+    confirm.getByRole("list", { name: "Dashboards that use this preset" }),
+  ).toHaveCount(0);
+  await confirm
+    .getByRole("button", { name: "Delete preset", exact: true })
+    .click();
+  await expect(confirm).toHaveCount(0);
+  await expect(
+    page.getByRole("status").filter({
+      hasText: `Deleted “${preset.name}”.`,
+    }),
+  ).toBeVisible();
+  expect(deleted?.["if-match"]).toBe(`"${preset.revision}"`);
+  expect(deleted?.["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(deleted?.["x-csrf-token"]).toBe("history-csrf");
+  expect(deleted?.["if-references-match"]).toBe(`"${emptyRevision}"`);
 });
 
 test("history comparison reuses source with current revision and preserves conflict and retry drafts", async ({
