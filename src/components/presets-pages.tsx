@@ -1,9 +1,16 @@
 "use client";
 import type { AlertCommandKind } from "./alert-table";
 import type { DismissalValue } from "./dismiss-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { ApiError, display, RecordData, request, tenantPath } from "@/lib/api";
+import {
+  ApiError,
+  display,
+  RecordData,
+  request,
+  tenantPath,
+  type Envelope,
+} from "@/lib/api";
 import { useCommand, useResource } from "@/lib/hooks";
 import {
   alertVocabulary,
@@ -16,14 +23,7 @@ import {
 } from "@/lib/preset-choices";
 import type { Scope } from "./workspace";
 import { CommandFeedback, ErrorNotice, Menu } from "./ui";
-import {
-  NavLink,
-  Page,
-  personLabel,
-  RelativeTime,
-  SearchInput,
-  useConfirm,
-} from "./page";
+import { NavLink, Page, personLabel, RelativeTime, SearchInput } from "./page";
 import {
   AlertTable,
   BulkBar,
@@ -150,37 +150,463 @@ function NewPreset({ scope }: { scope: Scope }) {
 /* Shared preset actions: delete confirmation and dashboard references */
 /* ------------------------------------------------------------------ */
 
-function usePresetDelete(scope: Scope, onDeleted: () => void) {
+/**
+ * Success text for the presets list after a delete from the preset page,
+ * read once by the list (REV-88). Kept in memory only, never in browser storage.
+ */
+const deletedNotice: { current: { tenant: string; text: string } | null } = {
+  current: null,
+};
+
+type PresetReference = {
+  dashboardId: string;
+  dashboardName: string;
+  panelId: string;
+  title: string;
+  type: string;
+};
+type ReferenceSet = { rows: PresetReference[]; revision: string };
+
+const PANEL_TYPES: Record<string, string> = {
+  count: "Count",
+  table: "Table",
+  incident_count: "Incident count",
+};
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** "A", "A and B", "A, B and C". */
+const joinNames = (names: string[]) =>
+  names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/**
+ * Reads every page of a preset's panel references and the reference revision
+ * the delete must match. A list that changes while paging is read again.
+ */
+async function readReferences(
+  scope: Scope,
+  preset: RecordData,
+  signal: AbortSignal,
+): Promise<ReferenceSet> {
+  const base = `${tenantPath(scope.tenant.id)}/presets/${preset.id}/references?limit=200`;
+  for (let attempt = 0; ; attempt++) {
+    const rows: PresetReference[] = [];
+    let revision: string | null = null;
+    let cursor: string | null = null;
+    let restart = false;
+    try {
+      do {
+        const page: Envelope<RecordData[]> = await request<RecordData[]>(
+          `${base}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+          { signal },
+        );
+        const pageRevision = page.meta?.reference_revision;
+        if (typeof pageRevision !== "string")
+          throw new Error("The references answer has no reference revision.");
+        if (revision !== null && revision !== pageRevision) {
+          restart = true;
+          break;
+        }
+        revision = pageRevision;
+        for (const row of Array.isArray(page.data) ? page.data : []) {
+          const type = String(row.panel_type ?? "");
+          rows.push({
+            dashboardId: String(row.dashboard_id),
+            dashboardName: display(row.dashboard_name),
+            panelId: String(row.panel_id),
+            title:
+              typeof row.panel_title === "string" && row.panel_title
+                ? row.panel_title
+                : display(preset.name),
+            type: PANEL_TYPES[type] ?? type,
+          });
+        }
+        cursor = page.next_cursor ?? null;
+      } while (cursor);
+    } catch (failure) {
+      if (
+        !(failure instanceof ApiError && failure.code === "list_changed") ||
+        attempt >= 2
+      )
+        throw failure;
+      restart = true;
+    }
+    if (!restart && revision !== null) return { rows, revision };
+    if (attempt >= 2) throw new Error("The references kept changing.");
+  }
+}
+
+/** Groups references by dashboard; dashboards and panels sorted by name. */
+function groupReferences(rows: PresetReference[]) {
+  const grouped = new Map<
+    string,
+    { id: string; name: string; panels: PresetReference[] }
+  >();
+  for (const row of rows) {
+    const entry = grouped.get(row.dashboardId) ?? {
+      id: row.dashboardId,
+      name: row.dashboardName,
+      panels: [],
+    };
+    entry.panels.push(row);
+    grouped.set(row.dashboardId, entry);
+  }
+  const byName = (a: string, b: string) => a.localeCompare(b);
+  return [...grouped.values()]
+    .sort((a, b) => byName(a.name, b.name))
+    .map((entry) => ({
+      ...entry,
+      panels: [...entry.panels].sort((a, b) => byName(a.title, b.title)),
+    }));
+}
+
+/**
+ * Delete confirmation that lists the dashboard panels deleted with the preset
+ * (REV-88, approved mock). It owns its command, so closing it drops a command
+ * whose outcome was unknown, and another preset's delete never resends it.
+ */
+function PresetDeleteDialog({
+  scope,
+  preset: initial,
+  onClose,
+  onDeleted,
+}: {
+  scope: Scope;
+  preset: RecordData;
+  onClose: () => void;
+  onDeleted: (notice: string) => void;
+}) {
   const command = useCommand(scope.session.csrf_token, scope.onDenied);
-  const [dialog, confirm] = useConfirm();
-  async function remove(preset: RecordData) {
-    if (
-      !(await confirm({
-        title: `Delete preset “${display(preset.name)}”?`,
-        body: (
-          <p>
-            It is removed for everyone in {scope.tenant.name}. A preset that
-            dashboard panels still use can’t be deleted. Retained history stays
-            readable; there is no undelete.
-          </p>
-        ),
-        confirmLabel: "Delete preset",
-        danger: true,
-      }))
-    )
+  const [preset, setPreset] = useState(initial);
+  const [references, setReferences] = useState<ReferenceSet | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>();
+  const [reread, setReread] = useState<unknown>();
+  const [attempt, setAttempt] = useState(0);
+  const [changed, setChanged] = useState<{
+    added: boolean;
+    fresh: Set<string>;
+  } | null>(null);
+  const before = useRef<PresetReference[] | null>(null);
+  const retried = useRef(false);
+  const rereadPreset = useRef(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
+  const uid = useId();
+  const titleId = `${uid}-title`,
+    bodyId = `${uid}-body`;
+  const busy = command.busy;
+  const name = display(preset.name);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const current = rereadPreset.current;
+    rereadPreset.current = false;
+    setLoading(true);
+    setLoadError(undefined);
+    if (current) setReread(undefined);
+    // Delete stays off until the preset (when asked) and its references are
+    // both read again, so it never sends a revision older than the one shown.
+    const presetRead = current
+      ? request<RecordData>(
+          `${tenantPath(scope.tenant.id)}/presets/${initial.id}`,
+          { signal: controller.signal },
+        ).then(
+          (result) => {
+            if (!controller.signal.aborted) setPreset(result.data);
+          },
+          (failure) => {
+            if (!controller.signal.aborted) setReread(failure);
+          },
+        )
+      : Promise.resolve();
+    Promise.all([
+      readReferences(scope, initial, controller.signal),
+      presetRead,
+    ]).then(
+      ([result]) => {
+        if (controller.signal.aborted) return;
+        if (before.current) {
+          const known = new Set(before.current.map((row) => row.panelId));
+          const fresh = new Set(
+            result.rows
+              .map((row) => row.panelId)
+              .filter((panel) => !known.has(panel)),
+          );
+          setChanged({ added: fresh.size > 0, fresh });
+          before.current = null;
+        }
+        setReferences(result);
+        setLoading(false);
+      },
+      (failure) => {
+        if (controller.signal.aborted) return;
+        if (failure instanceof ApiError && [401, 403].includes(failure.status))
+          scope.onDenied();
+        before.current = null;
+        setReferences(null);
+        setLoadError(failure);
+        setLoading(false);
+      },
+    );
+    return () => controller.abort();
+    // The preset is fixed for the dialog's life; `attempt` asks for a reread.
+  }, [attempt]);
+
+  // A changed reference set reloads the list. A newer preset revision, or a
+  // definite answer after an unknown outcome, rereads the preset and its
+  // references, so the next Delete sends the current revision.
+  useEffect(() => {
+    const error = command.error;
+    if (!error || command.uncertain) return;
+    if (error instanceof ApiError && error.code === "references_changed") {
+      retried.current = false;
+      before.current = references?.rows ?? [];
+      setAttempt((value) => value + 1);
       return;
-    const result = await command.execute(
-      `${tenantPath(scope.tenant.id)}/presets/${preset.id}`,
+    }
+    const stale =
+      error instanceof ApiError && error.code === "revision_conflict";
+    if (!retried.current && !stale) return;
+    retried.current = false;
+    rereadPreset.current = true;
+    setAttempt((value) => value + 1);
+    // Only a new command answer triggers this.
+  }, [command.error]);
+
+  useEffect(() => {
+    opener.current = document.activeElement;
+    cancel.current?.focus();
+    return () => {
+      if (opener.current instanceof HTMLElement) opener.current.focus();
+    };
+  }, []);
+  useEffect(() => {
+    if (busy) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [busy, onClose]);
+
+  const groups = references ? groupReferences(references.rows) : [];
+  const panels = references?.rows.length ?? 0;
+  const ready = Boolean(references) && !loading && !loadError;
+
+  async function confirm() {
+    if (!references || (!ready && !command.uncertain)) return;
+    retried.current = command.uncertain;
+    setChanged(null);
+    // After an unknown outcome useCommand resends the pending command
+    // unchanged (same Idempotency-Key and headers).
+    const result = await command.execute<RecordData>(
+      `${tenantPath(scope.tenant.id)}/presets/${initial.id}`,
       {},
       "DELETE",
       {
         "Idempotency-Key": crypto.randomUUID(),
         "If-Match": `"${preset.revision}"`,
+        "If-References-Match": `"${references.revision}"`,
       },
     );
-    if (result) onDeleted();
+    if (!result) return;
+    const removedField = result.data?.removed_panels;
+    const removed =
+      typeof removedField === "string" && /^\d+$/.test(removedField)
+        ? Number(removedField)
+        : panels;
+    const touched = Array.isArray(result.data?.dashboards)
+      ? new Set(
+          (result.data.dashboards as { id?: unknown }[]).map((row) =>
+            String(row?.id),
+          ),
+        )
+      : null;
+    const names = groups
+      .filter((group) => !touched || touched.has(group.id))
+      .map((group) => group.name);
+    onDeleted(
+      removed && names.length
+        ? `Deleted “${name}” and removed ${plural(removed, "panel")} from ${joinNames(names)}.`
+        : `Deleted “${name}”.`,
+    );
   }
-  return { dialog, remove, command };
+
+  const commandError =
+    command.error instanceof ApiError &&
+    command.error.code === "references_changed"
+      ? undefined
+      : command.error;
+  const label = busy
+    ? "Deleting…"
+    : command.uncertain
+      ? "Retry"
+      : panels && ready
+        ? `Delete preset and ${plural(panels, "panel")}`
+        : "Delete preset";
+  return (
+    <div
+      className="dlg-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <div
+        className="dlg dlg-wide pdel"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={bodyId}
+      >
+        <h2 id={titleId}>Delete preset “{name}”?</h2>
+        {loadError ? (
+          <div id={bodyId} className="banner bn-err" role="alert">
+            <span className="pdel-grow">
+              Couldn’t check which dashboards use this preset. Nothing was
+              deleted.
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              Try again
+            </button>
+          </div>
+        ) : !references ? (
+          <div id={bodyId} className="pdel-check" role="status">
+            <span className="pdel-spin" aria-hidden="true" />
+            Checking which dashboards use this preset…
+          </div>
+        ) : (
+          <>
+            {changed && (
+              <div className="banner bn-warn" role="status">
+                {changed.added
+                  ? "Another panel started using this preset while this was open. Nothing was deleted. Check the list, then delete again."
+                  : "The dashboards using this preset changed while this was open. Nothing was deleted. Check the list, then delete again."}
+              </div>
+            )}
+            {groups.length ? (
+              <div id={bodyId} className="pdel-body">
+                <p>
+                  {groups.length === 1
+                    ? "1 dashboard uses this preset."
+                    : `${groups.length} dashboards use this preset.`}{" "}
+                  {panels === 1
+                    ? `Deleting it also removes this panel, for everyone in ${scope.tenant.name}:`
+                    : `Deleting it also removes these ${panels} panels, for everyone in ${scope.tenant.name}:`}
+                </p>
+                <ul
+                  className="pdel-list"
+                  aria-label="Dashboards that use this preset"
+                >
+                  {groups.map((group) => (
+                    <li key={group.id}>
+                      <div className="pdel-dash">
+                        <a
+                          href={`/tenants/${scope.tenant.id}/dashboards/${group.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />
+                          </svg>
+                          {group.name}
+                          <svg
+                            width="12"
+                            height="12"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+                          </svg>
+                          <span className="sr-only">(opens in a new tab)</span>
+                        </a>
+                        <span className="pdel-n">
+                          {plural(group.panels.length, "panel")}
+                        </span>
+                      </div>
+                      <ul className="pdel-panels">
+                        {group.panels.map((panel) => (
+                          <li key={panel.panelId}>
+                            <span>{panel.title}</span>
+                            <span className="pdel-type">· {panel.type}</span>
+                            {changed?.fresh.has(panel.panelId) && (
+                              <span className="pdel-new">New</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+                <p className="pdel-note">
+                  The dashboards keep their other panels and record the removal
+                  in their history. Retained history stays readable; there is no
+                  undelete.
+                </p>
+              </div>
+            ) : (
+              <div id={bodyId}>
+                <p>
+                  It is removed for everyone in {scope.tenant.name}. Retained
+                  history stays readable; there is no undelete.
+                </p>
+              </div>
+            )}
+          </>
+        )}
+        {(commandError || command.uncertain) && (
+          <div className="pe-feedback">
+            <CommandFeedback
+              command={{
+                error: commandError,
+                uncertain: command.uncertain,
+                busy: false,
+              }}
+            />
+          </div>
+        )}
+        <ErrorNotice error={reread} />
+        <div className="dlg-actions">
+          <button
+            ref={cancel}
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-solid"
+            disabled={busy || (!command.uncertain && !ready)}
+            onClick={() => void confirm()}
+          >
+            {label}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function PresetReferences({
@@ -251,7 +677,7 @@ function PresetReferences({
         <>
           <p>
             {typeof total === "string" ? `${total} panel reference(s). ` : ""}
-            Remove or replace these panels before deleting the preset.
+            Deleting the preset also removes these panels.
           </p>
           <ul className="ref-list">
             {[...grouped].map(([id, entry]) => (
@@ -317,11 +743,14 @@ function PresetList({ scope }: { scope: Scope }) {
     scope.onDenied,
     scope.version,
   );
-  const removal = usePresetDelete(scope, () => {
-    result.reload();
-    active.reload();
-    deleted.reload();
-  });
+  const [removing, setRemoving] = useState<RecordData | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A delete from the preset page leaves its result here once (REV-88).
+  useEffect(() => {
+    if (deletedNotice.current?.tenant !== scope.tenant.id) return;
+    setNotice(deletedNotice.current.text);
+    deletedNotice.current = null;
+  }, [scope.tenant.id]);
   useEffect(() => setCursor(null), [filter, state]);
   const rows = Array.isArray(result.data?.data) ? result.data.data : [];
   const canEdit = scope.tenant.role !== "view";
@@ -353,7 +782,20 @@ function PresetList({ scope }: { scope: Scope }) {
         )
       }
     >
-      {removal.dialog}
+      {removing && (
+        <PresetDeleteDialog
+          scope={scope}
+          preset={removing}
+          onClose={() => setRemoving(null)}
+          onDeleted={(text) => {
+            setRemoving(null);
+            setNotice(text);
+            result.reload();
+            active.reload();
+            deleted.reload();
+          }}
+        />
+      )}
       <div className="list-bar">
         <div className="seg" role="group" aria-label="Show">
           {(
@@ -384,9 +826,11 @@ function PresetList({ scope }: { scope: Scope }) {
         />
       </div>
       <ErrorNotice error={result.error} />
-      {(removal.command.error || removal.command.uncertain) && (
+      {notice && (
         <div className="pe-feedback">
-          <CommandFeedback command={removal.command} />
+          <p className="banner bn-ok" role="status">
+            {notice}
+          </p>
         </div>
       )}
       <div className="panel table-panel grow">
@@ -503,10 +947,10 @@ function PresetList({ scope }: { scope: Scope }) {
                               type="button"
                               role="menuitem"
                               className="menu-item menu-danger"
-                              disabled={removal.command.busy}
                               onClick={() => {
                                 close();
-                                void removal.remove(row);
+                                setNotice(null);
+                                setRemoving(row);
                               }}
                             >
                               Delete preset
@@ -787,7 +1231,7 @@ function PresetResults({
   const groupBy = groupOverride !== undefined ? groupOverride : savedGroupBy;
   const canEdit = scope.tenant.role !== "view";
   const command = useCommand(csrf, scope.onDenied);
-  const removal = usePresetDelete(scope, () => scope.navigate(listHref));
+  const [removing, setRemoving] = useState(false);
   useEffect(() => {
     setCursor(null);
     setPageNumber(1);
@@ -1052,10 +1496,9 @@ function PresetResults({
                     type="button"
                     role="menuitem"
                     className="menu-item menu-danger"
-                    disabled={removal.command.busy}
                     onClick={() => {
                       close();
-                      void removal.remove(preset);
+                      setRemoving(true);
                     }}
                   >
                     Delete preset
@@ -1067,7 +1510,18 @@ function PresetResults({
         </>
       }
     >
-      {removal.dialog}
+      {removing && (
+        <PresetDeleteDialog
+          scope={scope}
+          preset={preset}
+          onClose={() => setRemoving(false)}
+          onDeleted={(text) => {
+            deletedNotice.current = { tenant: tenantId, text };
+            setRemoving(false);
+            scope.navigate(listHref);
+          }}
+        />
+      )}
       {changed && (
         <p className="banner bn-info" role="status">
           This preset changed while you were viewing it. Loading the current
@@ -1078,21 +1532,6 @@ function PresetResults({
         <p className="banner bn-warn" role="status">
           Showing the last loaded definition · refreshing it failed.
         </p>
-      )}
-      {(removal.command.error || removal.command.uncertain) && (
-        <div className="pe-feedback">
-          <CommandFeedback command={removal.command} />
-          {removal.command.error instanceof ApiError &&
-            removal.command.error.code === "preset_in_use" && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setReferences(true)}
-              >
-                View dashboard references
-              </button>
-            )}
-        </div>
       )}
       {noisy && hasAlerts && (
         <AlarmBanner
