@@ -798,25 +798,41 @@
   white-space: pre;
   tab-size: 2;
 }
-/* Find bar, opened with Ctrl+F while the dialog is open (REV-28). */
-.ad-json-find {
+/* The JSON area: the find bar floats over it, so the JSON never moves. */
+.ad-json-body {
+  position: relative;
   display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+/* Find bar, opened with Ctrl+F while the dialog is open (REV-28): a popover
+   in the top-right corner of the JSON, its right edge in line with Close. */
+.ad-json-find {
+  position: absolute;
+  top: 10px;
+  right: 18px;
+  z-index: 1;
+  display: flex;
+  max-width: calc(100% - 36px);
+  box-sizing: border-box;
   align-items: center;
-  gap: 4px;
-  padding: 8px 18px;
-  border-bottom: 1px solid var(--border);
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   background: var(--surface);
+  box-shadow: 0 8px 24px var(--shade-3);
 }
 .ad-json-find .inp {
-  flex: 0 1 320px;
+  flex: 0 1 220px;
   height: 30px;
   min-height: 30px;
-  margin-right: 6px;
+  margin-right: 4px;
 }
 .ad-json-find-count {
   flex: none;
-  min-width: 72px;
-  margin-right: 4px;
+  min-width: 64px;
+  margin-right: 2px;
   color: var(--muted);
   font-family: var(--font-geist-mono), monospace;
   font-size: 12px;
