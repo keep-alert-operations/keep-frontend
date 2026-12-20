@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /*
- * Requirements: REV-77; alert operations 3; preset operations 6; UI acceptance
- * A6 and A7.
+ * Requirements: REV-77; REV-86; alert operations 3; preset operations 6; UI
+ * acceptance A6 and A7.
  * Native v1 alerts are kept as sent and land only in the fixed Global tenant.
  * Global shows them with v1 fields (Object; no Component, Site, Environment or
  * Impact) and v1 severities (Error, Major, Warning); a specific tenant keeps the
@@ -486,10 +486,16 @@ test("a Local Demo preset editor keeps the v2 columns, sort and grouping", async
 test("Global quick views read Error, Major and Warning and filter on v1 severities", async ({
   page,
 }) => {
-  // Requirements: REV-77; preset operations 6; UI acceptance A7.
+  // Requirements: REV-77; REV-86; preset operations 6; UI acceptance A7.
+  // Each v1 severity view filters on its own, and Error with Major widens the
+  // list with OR, as views of one group combine (REV-86).
   const { counts, feeds } = await setup(page);
   await page.goto(`/tenants/${tenant}/alerts`);
   const group = page.getByRole("group", { name: "Quick views, not saved" });
+  const button = (name: string) =>
+    group.getByRole("button", { name, exact: true });
+  const all = button("All");
+  const feedCel = () => feeds.at(-1)?.get("cel");
   await expect(group.getByRole("button")).toHaveText([
     /^All/,
     /^Error/,
@@ -516,12 +522,26 @@ test("Global quick views read Error, Major and Warning and filter on v1 severiti
   for (const [name, severity] of [
     ["Error", "error"],
     ["Major", "major"],
+    ["Warning", "warning"],
   ]) {
-    await group.getByRole("button", { name, exact: true }).click();
-    await expect
-      .poll(() => feeds.at(-1)?.get("cel"))
-      .toBe(`(true) && (severity == "${severity}")`);
+    await button(name).click();
+    await expect(button(name)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(feedCel).toBe(`(true) && (severity == "${severity}")`);
+    // Pressing it again turns it off, which leaves All on.
+    await button(name).click();
+    await expect(button(name)).toHaveAttribute("aria-pressed", "false");
+    await expect(all).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(feedCel).toBe("true");
   }
+  await button("Error").click();
+  await button("Major").click();
+  for (const name of ["Error", "Major"])
+    await expect(button(name)).toHaveAttribute("aria-pressed", "true");
+  await expect(button("Warning")).toHaveAttribute("aria-pressed", "false");
+  await expect(all).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(feedCel)
+    .toBe('(true) && ((severity == "error") || (severity == "major"))');
 });
 
 test("Local Demo quick views keep Critical, High and Warning", async ({
