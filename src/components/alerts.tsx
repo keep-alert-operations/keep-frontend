@@ -9,7 +9,7 @@ import {
   relative,
   type DismissalValue,
 } from "./dismiss-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { components } from "@/lib/generated";
 import { alertOperatorLabel } from "@/lib/alert-operator";
 import {
@@ -1102,6 +1102,171 @@ function alertJson(alert: RecordData) {
   );
 }
 
+/** Each case-insensitive match of query in text, as [start, end). */
+function findMatches(text: string, query: string): [number, number][] {
+  if (!query) return [];
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return Array.from(text.matchAll(new RegExp(literal, "gi")), (match) => [
+    match.index,
+    match.index + match[0].length,
+  ]);
+}
+
+/**
+ * View alert's JSON with its find bar (REV-28). While the dialog is open,
+ * Ctrl+F (Cmd+F) opens the bar in place of the browser's find; Enter and
+ * Shift+Enter step through the matches, and Escape closes the bar before the
+ * dialog.
+ */
+function AlertJsonView({ text }: { text: string }) {
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const pre = useRef<HTMLPreElement>(null);
+  const matches = useMemo(
+    () => (finding ? findMatches(text, query) : []),
+    [finding, text, query],
+  );
+  const current = matches.length ? Math.min(index, matches.length - 1) : -1;
+  const step = (delta: number) => {
+    if (matches.length)
+      setIndex((current + delta + matches.length) % matches.length);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "f"
+      ) {
+        event.preventDefault();
+        setFinding(true);
+        setFocusRequest((request) => request + 1);
+      } else if (event.key === "Escape" && finding) {
+        // Cancelling the keydown keeps the dialog open; a second Escape
+        // closes it.
+        event.preventDefault();
+        event.stopPropagation();
+        setFinding(false);
+        pre.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [finding]);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [focusRequest]);
+
+  useEffect(() => {
+    pre.current
+      ?.querySelector(".ad-json-current")
+      ?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [current, matches]);
+
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  matches.forEach(([start, end], i) => {
+    parts.push(
+      text.slice(at, start),
+      <mark
+        key={start}
+        className={
+          i === current ? "ad-json-hit ad-json-current" : "ad-json-hit"
+        }
+      >
+        {text.slice(start, end)}
+      </mark>,
+    );
+    at = end;
+  });
+  parts.push(text.slice(at));
+
+  return (
+    <>
+      {finding && (
+        <div
+          className="ad-json-find"
+          role="search"
+          aria-label="Find in alert JSON"
+        >
+          <label className="sr-only" htmlFor="alert-json-find">
+            Find in alert JSON
+          </label>
+          <input
+            id="alert-json-find"
+            ref={input}
+            className="inp"
+            placeholder="Find"
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setIndex(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              step(event.shiftKey ? -1 : 1);
+            }}
+          />
+          <span className="ad-json-find-count" role="status">
+            {!query
+              ? ""
+              : matches.length
+                ? `${current + 1} of ${matches.length}`
+                : "No results"}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-g ad-json-find-btn"
+            aria-label="Previous match"
+            title="Previous match (Shift+Enter)"
+            disabled={!matches.length}
+            onClick={() => step(-1)}
+          >
+            <Icon name="chevron-up" size={16} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-g ad-json-find-btn"
+            aria-label="Next match"
+            title="Next match (Enter)"
+            disabled={!matches.length}
+            onClick={() => step(1)}
+          >
+            <Icon name="chevron-down" size={16} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-g ad-json-find-btn"
+            aria-label="Close find"
+            title="Close find (Escape)"
+            onClick={() => {
+              setFinding(false);
+              pre.current?.focus();
+            }}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
+      <pre ref={pre} role="region" aria-label="Current alert JSON" tabIndex={0}>
+        {parts}
+      </pre>
+    </>
+  );
+}
+
 function AlertDetail(scope: Scope & { id: string }) {
   const path = `${tenantPath(scope.tenant.id)}/alerts/${encodeURIComponent(scope.id)}`;
   const detail = useResource<RecordData>(path, scope.onDenied, scope.version);
@@ -2059,9 +2224,10 @@ function AlertDetail(scope: Scope & { id: string }) {
                 Close
               </button>
             </div>
-            <pre role="region" aria-label="Current alert JSON" tabIndex={0}>
-              {JSON.stringify(alertJson(alert), null, 2)}
-            </pre>
+            {/* Mounted only while open, so the find bar starts closed. */}
+            {viewingJson && (
+              <AlertJsonView text={JSON.stringify(alertJson(alert), null, 2)} />
+            )}
           </div>
         </dialog>
       )}

@@ -284,6 +284,69 @@ test("View alert leaves the v1-only object out of a v2 alert", async ({
   expect(v2).not.toHaveProperty("object");
 });
 
+test("Ctrl+F in View alert finds text in the JSON and Escape closes the bar first", async ({
+  page,
+}) => {
+  // Requirements: REV-28; alert operations 24; UI acceptance A6.
+  await setup(page);
+  await page.goto(`/tenants/${tenant}/alerts/${v1Id}`);
+  await page.getByRole("button", { name: "View alert" }).click();
+  const dialog = page.getByRole("dialog", { name: "Alert JSON" });
+  const json = dialog.getByRole("region", { name: "Current alert JSON" });
+  await expect(json).toBeVisible();
+  const find = dialog.getByRole("search", { name: "Find in alert JSON" });
+  await expect(find).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+f");
+  const field = find.getByRole("textbox", { name: "Find in alert JSON" });
+  await expect(field).toBeFocused();
+  const count = find.getByRole("status");
+
+  // Case-insensitive: status and display_status both hold "firing".
+  await field.fill("Firing");
+  await expect(count).toHaveText("1 of 2");
+  await expect(json.locator("mark")).toHaveText(["firing", "firing"]);
+  await expect(json.locator("mark.ad-json-current")).toHaveCount(1);
+  await field.press("Enter");
+  await expect(count).toHaveText("2 of 2");
+  await field.press("Enter");
+  await expect(count).toHaveText("1 of 2");
+  await field.press("Shift+Enter");
+  await expect(count).toHaveText("2 of 2");
+  await find.getByRole("button", { name: "Previous match" }).click();
+  await expect(count).toHaveText("1 of 2");
+  // The highlights leave the JSON itself unchanged.
+  expect(JSON.parse(await json.innerText())).toMatchObject({
+    status: "firing",
+    display_status: "firing",
+  });
+
+  await field.fill("no such text");
+  await expect(count).toHaveText("No results");
+  await expect(json.locator("mark")).toHaveCount(0);
+  await expect(find.getByRole("button", { name: "Next match" })).toBeDisabled();
+
+  // The first Escape closes only the find bar.
+  await field.fill("node");
+  await expect(count).toHaveText("1 of 2");
+  await page.keyboard.press("Escape");
+  await expect(find).toHaveCount(0);
+  await expect(json.locator("mark")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(json).toBeFocused();
+
+  // Ctrl+F again reopens the bar with the last query selected.
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("node");
+  await expect(count).toHaveText("1 of 2");
+
+  await page.keyboard.press("Escape");
+  await expect(find).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
 const editorChoices = async (page: Page) => {
   await page.getByRole("tab", { name: /^Columns/ }).click();
   const columns = await page
