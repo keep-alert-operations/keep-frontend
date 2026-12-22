@@ -13,7 +13,8 @@ export function proxy(request: NextRequest) {
   const backend = process.env.KEEP_BACKEND_URL;
   // Without this answer, the workspace's catch-all page would answer 200 with HTML.
   if (!backend) return new NextResponse("Not Found", { status: 404 });
-  if (!BACKEND.test(backend)) {
+  // new URL would throw on a bad port or host, and Next.js would log the address.
+  if (!BACKEND.test(backend) || !URL.canParse(backend)) {
     console.error(
       "KEEP_BACKEND_URL must be an absolute trusted HTTP(S) origin without credentials",
     );
