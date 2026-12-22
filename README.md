@@ -17,7 +17,11 @@ npm run build
 npm test
 ```
 
-`KEEP_BACKEND_URL` selects the trusted Product API origin for development. Real
+`KEEP_BACKEND_URL` names the trusted Product API that `/api` and `/auth` are
+forwarded to (`src/proxy.ts`). The server reads it on every request, never at build
+time, so one image serves every environment (REV-89). It must be an HTTP(S) address
+without credentials, because Next.js shows it in the `x-middleware-rewrite` response
+header. Without it, both prefixes answer 404 unless ingress routes them. Real
 identity and system browser checks require the documented isolated environment.
 The Docker build context is this repository.
 

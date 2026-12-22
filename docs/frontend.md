@@ -23,9 +23,10 @@ npm run dev
 The URL above is an isolated development binding, not a company service endpoint.
 Open `http://127.0.0.1:3000`. Without configured backend identity, the sign-in shell
 shows a connection/authentication failure instead of synthetic operational data.
-The backend origin is server-only and supplies `/api` and `/auth` rewrites. In
-production the approved ingress must route those paths to Python under the same
-HTTPS origin. The frontend sends authenticated commands; Python owns authorization and
+`src/proxy.ts` forwards `/api` and `/auth` to this address and reads it on every
+request (REV-89), so changing it needs a restart, not a build. Next.js names it in the
+`x-middleware-rewrite` response header. In production the approved ingress can route
+those paths to Python under the same HTTPS origin instead. The frontend sends authenticated commands; Python owns authorization and
 transactional mutation semantics. The `/sign-in` page (REV-73) posts the username
 and password once to `POST /auth/login`; the browser then holds only the opaque
 session cookie. The page is outside `/auth` and outside the workspace route, so it
