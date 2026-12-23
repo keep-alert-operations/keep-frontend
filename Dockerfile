@@ -43,9 +43,7 @@ RUN --mount=type=secret,id=github_token --mount=type=secret,id=build_environment
     rm -f "$GIT_CONFIG_GLOBAL"; rm -rf /root/.npm
 
 FROM dependencies AS build
-ARG KEEP_BACKEND_URL
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV KEEP_BACKEND_URL=${KEEP_BACKEND_URL}
 COPY next.config.ts next-env.d.ts tsconfig.json ./
 COPY src ./src
 RUN npm run build
@@ -67,5 +65,6 @@ COPY --from=build /app/.next/static ./.next/static
 RUN chgrp -R 0 /app && chmod -R g=rX /app
 USER 1001:0
 RUN node --check server.js
+# KEEP_BACKEND_URL is read at run time (src/proxy.ts), so one image serves every environment.
 EXPOSE 3000
 CMD ["node", "server.js"]
