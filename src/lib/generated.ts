@@ -1485,6 +1485,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/tenants/{tenant_id}/incidents/move-to-new": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Move To New */
+    post: operations["move_to_new_api_tenants__tenant_id__incidents_move_to_new_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/tenants/{tenant_id}/incidents/{incident_id}/notes": {
     parameters: {
       query?: never;
@@ -3181,6 +3198,32 @@ export interface components {
       destination_revision: string;
       /** Alert Ids */
       alert_ids: string[];
+    };
+    /**
+     * IncidentMoveToNew
+     * @description Create an incident and move alerts into it from the one that owns them (REV-90).
+     */
+    IncidentMoveToNew: {
+      /** Command Id */
+      command_id: string;
+      /** Title */
+      title: string;
+      /**
+       * Description
+       * @default
+       */
+      description: string;
+      /**
+       * Severity
+       * @enum {string}
+       */
+      severity: "critical" | "high" | "medium" | "low";
+      /** Alert Ids */
+      alert_ids: string[];
+      /** Source Id */
+      source_id: string;
+      /** Source Revision */
+      source_revision: string;
     };
     /** IncidentPage */
     IncidentPage: {
@@ -7922,6 +7965,41 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  move_to_new_api_tenants__tenant_id__incidents_move_to_new_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenant_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["IncidentMoveToNew"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
         headers: {
           [name: string]: unknown;
         };

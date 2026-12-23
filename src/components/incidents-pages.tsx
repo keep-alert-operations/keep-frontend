@@ -16,6 +16,7 @@ import { DirectoryPicker } from "./directory-picker";
 import { IncidentList, INCIDENT_STATUS } from "./incident-list";
 import { IncidentMembership } from "./incident-membership";
 import { IncidentNotes, type NotesSummary } from "./incident-notes";
+import { IncidentSeverityField } from "./incident-severity";
 import {
   describeTicketActivity,
   openableUrl,
@@ -45,7 +46,6 @@ export function IncidentPages(scope: Scope & { section: string; id?: string }) {
   );
 }
 
-const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 /** Describes recorded inactivity resolutions only; the sweep is deferred (REV-34). */
 const INACTIVITY_DAYS = 30;
 
@@ -203,43 +203,17 @@ function IncidentCreate({ scope }: { scope: Scope }) {
                   onChange={(event) => setDescription(event.target.value)}
                 />
               </div>
-              <div className="f">
-                <span className="lbl" id="incident-severity-label">
-                  Severity
-                </span>
-                <div
-                  className="seg"
-                  role="radiogroup"
-                  aria-labelledby="incident-severity-label"
-                  aria-describedby="incident-severity-help"
-                >
-                  {SEVERITIES.map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={severity === value}
-                      className={severity === value ? "on" : undefined}
-                      disabled={locked}
-                      onClick={() => {
-                        setSeverity(value);
-                        setDirty(true);
-                        setMissingSeverity(false);
-                      }}
-                    >
-                      <Severity value={value} />
-                    </button>
-                  ))}
-                </div>
-                <span className="help" id="incident-severity-help">
-                  Severity cannot change after the incident is created.
-                </span>
-                {missingSeverity && (
-                  <span className="inc-field-error" role="alert">
-                    Choose a severity.
-                  </span>
-                )}
-              </div>
+              <IncidentSeverityField
+                id="incident-severity"
+                value={severity}
+                missing={missingSeverity}
+                disabled={locked}
+                onChange={(value) => {
+                  setSeverity(value);
+                  setDirty(true);
+                  setMissingSeverity(false);
+                }}
+              />
               <div className="banner bn-info">
                 The incident opens with status Open and no assignee. Link
                 alerts, assign it and add notes from its page after creation.
