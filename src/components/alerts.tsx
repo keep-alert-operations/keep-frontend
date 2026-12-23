@@ -783,12 +783,6 @@ function describeActivity(
     who,
     changes,
   });
-  const incidentTitle =
-    typeof row.incident_id === "string" &&
-    row.incident_id === alert.active_incident_id &&
-    typeof alert.active_incident_title === "string"
-      ? alert.active_incident_title
-      : "";
 
   if (kind === "source" || kind === "source-update") {
     who = who || sourceActor;
@@ -917,11 +911,10 @@ function describeActivity(
     kind === "correlation-link"
   ) {
     const byRule = kind === "correlation-link" || /correlation rule/i.test(who);
-    return out(
-      "Added to incident",
-      `${incidentTitle || "an incident"}${byRule ? " by a correlation rule" : ""}.`,
-      "tl-inc",
-    );
+    // History entries don't say which incident it was.
+    return byRule
+      ? out("Added to an incident", "by a correlation rule.", "tl-inc")
+      : out("Added to an incident.", "", "tl-inc");
   }
   if (kind === "incident-unlink")
     return out("Removed from incident.", "", "tl-inc");
