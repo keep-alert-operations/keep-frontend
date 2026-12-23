@@ -580,19 +580,75 @@
 .inc-member-ids .f {
   margin-top: 8px;
 }
-/* Link to incident from an alert (REV-48). */
+/* Link to incident from an alert (REV-48), or to a new one (REV-90). */
 .dlg.link-inc-dlg {
   width: min(560px, 100%);
   max-height: calc(100vh - 48px);
   overflow: auto;
   box-sizing: border-box;
 }
+.link-inc-dlg .seg {
+  align-self: flex-start;
+}
+.link-inc-dlg p {
+  overflow-wrap: anywhere;
+}
+.link-inc-dlg p.banner {
+  font-size: 12.5px;
+}
+.link-inc-dlg p.bn-err {
+  color: var(--error);
+}
+.link-inc-dlg p.bn-warn {
+  color: var(--warning);
+}
+/* Both choices share one height, so switching does not move the dialog. */
+.link-inc-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 300px;
+}
 .link-inc-list {
   border: 1px solid var(--border);
   border-radius: 10px;
-  max-height: 300px;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: auto;
-  flex-shrink: 0;
+}
+.link-inc-failed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.link-inc-failed .notice {
+  flex: 1;
+}
+.link-inc-none {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.link-inc-none p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.link-inc-desc,
+.link-inc-desc textarea {
+  flex: 1 1 auto;
+}
+.link-inc-desc textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+@media (max-width: 479px) {
+  .link-inc-panel .seg button {
+    padding: 0 8px;
+  }
 }
 .link-inc-row {
   display: grid;
