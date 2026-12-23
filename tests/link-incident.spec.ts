@@ -293,6 +293,79 @@ test("a conflict while creating keeps the draft and shows the current owner", as
   });
 });
 
+/**
+ * Requirements: REV-90; incident operations 5. One failed read of the current
+ * owner after a conflict can be repeated, so the typed values are not stuck.
+ */
+test("a failed read after a conflict can be tried again", async ({ page }) => {
+  const alert: Record<string, unknown> = { ...free };
+  let reads = 0;
+  const posts = await setup(page, "edit", {
+    alerts: [alert],
+    refuse: () => {
+      if (alert.active_incident_id) return;
+      Object.assign(alert, {
+        revision: "5",
+        active_incident_id: incidents[0].id,
+      });
+      return { code: "ownership_conflict", message: "Already owned." };
+    },
+  });
+  await page.route(`**/api/**/incidents/${incidents[0].id}`, (route) =>
+    (reads += 1) === 1
+      ? route.fulfill({
+          status: 503,
+          json: { error: { code: "unavailable", message: "Try later." } },
+        })
+      : route.fulfill({ json: { data: incidents[0], meta: {} } }),
+  );
+  await page.goto(`/tenants/${tenant}/alerts/${free.id}`);
+  await page.getByRole("button", { name: "Link to incident" }).click();
+  const dialog = page.getByRole("dialog", { name: "Link to incident" });
+  await dialog
+    .getByRole("button", { name: "New incident", exact: true })
+    .click();
+  await dialog.getByLabel("Title", { exact: true }).fill("Typed before");
+  await dialog.getByRole("radio", { name: "Low" }).click();
+  await dialog.getByRole("button", { name: "Create and link" }).click();
+  const move = dialog.getByRole("button", { name: "Create and move" });
+  await expect(dialog).toContainText("Try later.");
+  await expect(move).toBeDisabled();
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(move).toBeEnabled();
+  await move.click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts[1].body).toMatchObject({
+    title: "Typed before",
+    source_id: incidents[0].id,
+    source_revision: "7",
+  });
+});
+
+/**
+ * Requirements: REV-90; incident operations 2. A starting title fits the field,
+ * which counts an emoji as two characters, so it can be edited and sent.
+ */
+test("a long emoji name gives a title that can be edited", async ({ page }) => {
+  const posts = await setup(page, "edit", {
+    alerts: [{ ...free, name: "\u{1F525}".repeat(150) }],
+  });
+  await page.goto(`/tenants/${tenant}/alerts/${free.id}`);
+  await page.getByRole("button", { name: "Link to incident" }).click();
+  const dialog = page.getByRole("dialog", { name: "Link to incident" });
+  await dialog
+    .getByRole("button", { name: "New incident", exact: true })
+    .click();
+  const title = dialog.getByLabel("Title", { exact: true });
+  await expect(title).toHaveValue(`${"\u{1F525}".repeat(99)}…`);
+  await title.press("End");
+  await title.press("Backspace");
+  await dialog.getByRole("radio", { name: "Low" }).click();
+  await dialog.getByRole("button", { name: "Create and link" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts[0].body.title).toBe("\u{1F525}".repeat(99));
+});
+
 /** Requirements: REV-90; incident operations 5. An empty list offers the form. */
 test("a list without incidents offers a new incident", async ({ page }) => {
   await setup(page, "edit", { active: () => [] });

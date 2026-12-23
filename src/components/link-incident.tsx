@@ -10,13 +10,21 @@ import { IncidentSeverityField } from "./incident-severity";
 
 type Mode = "existing" | "new";
 
-/** The alert's own text as a valid incident title (incident operations 2). */
+/**
+ * The alert's own text as a valid incident title (incident operations 2). It
+ * also fits the Title field, which counts an emoji as two characters.
+ */
 function startingTitle(alert: RecordData): string {
   const text = alert.name ?? alert.message ?? alert.application;
   if (typeof text !== "string") return "";
   const line = text.replace(/[\u0000-\u001f\u2028\u2029]+/g, " ").trim();
-  const points = Array.from(line);
-  return points.length > 200 ? `${points.slice(0, 199).join("")}…` : line;
+  if (line.length <= 200) return line;
+  let cut = "";
+  for (const point of line) {
+    if (cut.length + point.length > 199) break;
+    cut += point;
+  }
+  return `${cut}…`;
 }
 
 /** The newer of the opened row and a later read of the same alert. */
@@ -125,6 +133,13 @@ export function LinkIncidentDialog({
   const checking =
     (conflicts > 0 && reread.loading) ||
     (moving && (source.loading || !source.data?.data.revision));
+  const unread = reread.error ?? source.error;
+  function readAgain() {
+    if (reread.error) reread.reload();
+    if (source.error) source.reload();
+    // The button disappears with the error.
+    dialog.current?.querySelector<HTMLElement>("#link-inc-name")?.focus();
+  }
   function finish(result: unknown) {
     if (!result) return;
     onDone();
@@ -236,7 +251,19 @@ export function LinkIncidentDialog({
               void create();
             }}
           >
-            <ErrorNotice error={reread.error ?? source.error} />
+            {unread ? (
+              <div className="link-inc-failed">
+                <ErrorNotice error={unread} />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={locked}
+                  onClick={readAgain}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : null}
             <div className="f">
               <label className="lbl" htmlFor="link-inc-name">
                 Title

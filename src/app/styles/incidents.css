@@ -616,6 +616,14 @@
   min-height: 0;
   overflow: auto;
 }
+.link-inc-failed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.link-inc-failed .notice {
+  flex: 1;
+}
 .link-inc-none {
   height: 100%;
   box-sizing: border-box;
