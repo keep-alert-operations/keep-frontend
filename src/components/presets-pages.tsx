@@ -26,6 +26,7 @@ import { CommandFeedback, ErrorNotice, Menu } from "./ui";
 import { NavLink, Page, personLabel, RelativeTime, SearchInput } from "./page";
 import {
   AlertTable,
+  useColumnWidths,
   BulkBar,
   composeCel,
   QuickViews,
@@ -1208,6 +1209,7 @@ function PresetResults({
     [selection, setSelection] = useState<Map<string, string>>(new Map()),
     [references, setReferences] = useState(false);
   const [quickSort, setQuickSort] = useState<SortItem | null>(null);
+  const columnWidths = useColumnWidths();
   const [linking, setLinking] = useState<RecordData>();
   const [fromDashboard] = useState(() => searchParam("from") === "dashboard");
   useReturnFocus(true);
@@ -1649,6 +1651,7 @@ function PresetResults({
           command={command}
           onLinkIncident={setLinking}
           busy={command.busy}
+          widths={columnWidths}
           evaluated
           footnote={
             fromDashboard && (
@@ -1722,6 +1725,7 @@ function PresetResults({
                 command={command}
                 onLinkIncident={setLinking}
                 busy={command.busy}
+                widths={columnWidths}
               />
             </div>
           ) : (

@@ -386,6 +386,58 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Resizable headings: the handle sits in the gap after its column. Its line
+   shows while the pointer is over the header, and always on touch screens. */
+.alert-results [data-column] {
+  position: relative;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.alert-results [data-column] > :is(.alert-sort-heading, .alert-heading-text) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.col-resize {
+  position: absolute;
+  inset: 0 -14px 0 auto;
+  width: 14px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.col-resize::after {
+  content: "";
+  position: absolute;
+  inset: 10px 6px;
+  border-radius: 1px;
+}
+.head:hover .col-resize::after {
+  background: var(--border-hover);
+}
+@media (hover: none) {
+  .col-resize::after {
+    background: var(--border-hover);
+  }
+}
+.head .col-resize:is(:hover, :active, :focus-visible)::after {
+  inset-block: 4px;
+  background: var(--primary);
+}
+.col-resize:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+/* The sticky actions cell covers the last gap, so that handle moves inside. */
+.alert-results [data-column]:has(+ .alert-actions-cell) {
+  padding-right: 14px;
+}
+.alert-results [data-column]:has(+ .alert-actions-cell) > .col-resize {
+  right: 0;
+}
 .alert-results .g-full {
   min-width: 1052px;
   grid-template-columns: 18px 96px minmax(0, 1fr) 128px 132px 150px 168px 48px;
@@ -393,6 +445,15 @@
 .alert-results .g-full.g-full-no-actions {
   min-width: 1004px;
   grid-template-columns: 18px 96px minmax(0, 1fr) 128px 132px 150px 168px;
+}
+/* The table's root sets the sizes when columns are chosen, hidden or resized. */
+.alert-results.g-set > .row {
+  min-width: var(--alert-min-width);
+  grid-template-columns: var(--alert-tracks);
+}
+.alert-results.g-set .alert-actions-cell {
+  justify-self: end;
+  width: var(--alert-actions);
 }
 .alert-results .alert-actions-cell {
   position: sticky;

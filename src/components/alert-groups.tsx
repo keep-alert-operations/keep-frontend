@@ -1,5 +1,5 @@
 "use client";
-import type { RowCommand } from "./alert-table";
+import type { ColumnWidthStore, RowCommand } from "./alert-table";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   ApiError,
@@ -463,6 +463,7 @@ export function AlertGroups({
   footnote,
   hide,
   changed,
+  widths,
 }: {
   scope: Scope;
   field: GroupField;
@@ -482,6 +483,8 @@ export function AlertGroups({
   /** More columns to leave out of every group, besides the grouped field. */
   hide?: string[];
   changed?: (id: string, field: ChangedField) => boolean;
+  /** Shared by every group, so their columns stay aligned. */
+  widths?: ColumnWidthStore;
 }) {
   const { groups, meta } = state;
   const total = meta?.total;
@@ -566,6 +569,7 @@ export function AlertGroups({
                   command={command}
                   busy={busy}
                   changed={changed}
+                  widths={widths}
                 />
                 {(group.next_cursor || group.expanded) && (
                   <div className="ag-foot">
