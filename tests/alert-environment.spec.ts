@@ -197,10 +197,11 @@ test("a preset's Environment column shows each alert's environment", async ({
   await page.goto(`/tenants/${tenant}/presets/new`);
   await page.getByLabel("Name", { exact: true }).fill("By environment");
   await page.getByRole("tab", { name: /^Columns/ }).click();
+  // A ticked column leaves this list, so check() would wait for a tick forever.
   await page
     .locator(".pe-add-list label", { hasText: "Environment" })
     .getByRole("checkbox")
-    .check();
+    .click();
   await expect(
     page
       .getByRole("list", { name: "Columns, in order", exact: true })
