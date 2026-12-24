@@ -1180,6 +1180,8 @@ summary {
 .login-screen {
   min-height: 100vh;
   display: grid;
+  /* Without a set column the grid grows to the card, which then never shrinks. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 16px;
   background: var(--bg);

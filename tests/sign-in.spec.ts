@@ -324,6 +324,31 @@ test("the password visibility control is a labelled toggle", async ({
   await expect(page.getByRole("main")).not.toContainText(/company|need help/i);
 });
 
+/** Requirements: REV-73. The sign-in and signed-out cards shrink to a phone's
+ * width instead of making the page scroll sideways. */
+test("the sign-in and signed-out cards fit a phone", async ({ page }) => {
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      status: 401,
+      json: { error: { code: "unauthenticated", message: "Sign in" } },
+    }),
+  );
+  for (const [address, shown] of [
+    ["/sign-in", page.getByLabel("Username", { exact: true })],
+    ["/signed-out", page.getByText("You have signed out of Keep.")],
+  ] as const) {
+    await page.goto(address);
+    await expect(shown).toBeVisible();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        `${address} at ${width}px`,
+      ).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
 /** Requirements: REV-73; identity configuration 2; plan A24. A workspace
  * visit without a session lands on the sign-in page with its path and query. */
 test("a 401 in the workspace lands on the sign-in page with the return address", async ({
