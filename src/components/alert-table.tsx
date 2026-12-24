@@ -4,6 +4,9 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -401,12 +404,189 @@ export function AlertField({
   return display(value);
 }
 
+/** Resized column widths in pixels, by field. */
+type ColumnWidths = Readonly<Record<string, number>>;
+const MIN_COLUMN_WIDTH = 64;
+const COLUMN_KEY_STEP = 16;
+
+function createColumnWidths() {
+  let widths: ColumnWidths = {};
+  const listeners = new Set<() => void>();
+  return {
+    get: () => widths,
+    set(next: ColumnWidths) {
+      widths = { ...widths, ...next };
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+export type ColumnWidthStore = ReturnType<typeof createColumnWidths>;
+
+/**
+ * Column widths for one page's alert tables. They last while the page is open
+ * and are never saved (preset operations 4). A store instead of page state,
+ * so that dragging a column re-renders no rows.
+ */
+export function useColumnWidths(): ColumnWidthStore {
+  return useState(createColumnWidths)[0];
+}
+/** For tables whose columns can't be resized; never written to. */
+const DEFAULT_WIDTHS = createColumnWidths();
+
+interface GridColumn {
+  field: string;
+  minimum: number;
+  /** Shares the row's spare width until the table is resized. */
+  fills: boolean;
+}
+
+/**
+ * The table element. It holds the rows' column sizes in CSS variables. Once a
+ * column is resized every column has a width of its own. One that was not on
+ * screen then, such as a field that was grouped, keeps its default and fills
+ * the row; otherwise the space left over goes before the actions, which stay
+ * at the row's right edge.
+ */
+function AlertGrid({
+  store,
+  columns,
+  controlsWidth,
+  sized,
+  className,
+  ...props
+}: {
+  store: ColumnWidthStore;
+  columns: GridColumn[];
+  /** The actions column's width; 0 without one. */
+  controlsWidth: number;
+  /** Set the column sizes even when none is resized. */
+  sized: boolean;
+} & ComponentProps<"div">) {
+  const widths = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const spare = columns.some(({ field, fills }) => fills && !widths[field]);
+  const tracks = columns.map(({ field, minimum, fills }) =>
+    widths[field] || !fills
+      ? `${widths[field] ?? minimum}px`
+      : `minmax(${minimum}px, 1fr)`,
+  );
+  if (controlsWidth)
+    tracks.push(
+      spare ? `${controlsWidth}px` : `minmax(${controlsWidth}px, 1fr)`,
+    );
+  const minWidth = columns.reduce(
+    (total, { field, minimum }) => total + (widths[field] ?? minimum) + 14,
+    54 + (controlsWidth && controlsWidth + 14),
+  );
+  const set = sized || columns.some(({ field }) => widths[field]);
+  return (
+    <div
+      role="table"
+      {...props}
+      className={`table-body alert-results ${set ? "g-set" : ""} ${className ?? ""}`}
+      style={
+        {
+          "--alert-tracks": `18px ${tracks.join(" ")}`,
+          "--alert-min-width": `${minWidth}px`,
+          "--alert-actions": `${controlsWidth + 14}px`,
+        } as CSSProperties
+      }
+    />
+  );
+}
+
+/** The drawn width of every resizable column in the handle's table. */
+function drawnWidths(handle: HTMLElement): ColumnWidths {
+  const cells = handle
+    .closest("[role=row]")!
+    .querySelectorAll<HTMLElement>("[data-column]");
+  return Object.fromEntries(
+    Array.from(cells, (cell) => [
+      cell.dataset.column!,
+      cell.getBoundingClientRect().width,
+    ]),
+  );
+}
+
+/**
+ * The handle on a heading's right edge: drag it, or focus it and press the
+ * left and right arrow keys. Resizing sets every column's width, so the other
+ * columns stay as they are instead of sharing the difference.
+ */
+function ColumnResizer({
+  field,
+  label,
+  store,
+}: {
+  field: string;
+  label: string;
+  store: ColumnWidthStore;
+}) {
+  // Unset until a column of the table is resized.
+  const width: number | undefined = useSyncExternalStore(
+    store.subscribe,
+    store.get,
+    store.get,
+  )[field];
+  const drag = useRef<{ x: number; widths: ColumnWidths } | null>(null);
+  const resize = (from: ColumnWidths, by: number) =>
+    store.set({
+      ...from,
+      [field]: Math.max(MIN_COLUMN_WIDTH, Math.round(from[field] + by)),
+    });
+  return (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Resize ${label} column`}
+      aria-valuemin={MIN_COLUMN_WIDTH}
+      aria-valuenow={width === undefined ? undefined : Math.round(width)}
+      tabIndex={0}
+      className="col-resize"
+      onFocus={(event) => {
+        // The layout decides an untouched column's width, so read it here.
+        if (width === undefined)
+          event.currentTarget.setAttribute(
+            "aria-valuenow",
+            String(Math.round(drawnWidths(event.currentTarget)[field])),
+          );
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = {
+          x: event.clientX,
+          widths: drawnWidths(event.currentTarget),
+        };
+      }}
+      onPointerMove={(event) => {
+        if (drag.current)
+          resize(drag.current.widths, event.clientX - drag.current.x);
+      }}
+      onLostPointerCapture={() => (drag.current = null)}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        resize(
+          drawnWidths(event.currentTarget),
+          event.key === "ArrowLeft" ? -COLUMN_KEY_STEP : COLUMN_KEY_STEP,
+        );
+      }}
+    />
+  );
+}
+
 function ColumnHeading({
   field,
   label = fieldLabel(field),
   sort,
   sortFields,
   onSort,
+  store,
 }: {
   field: string;
   label?: string;
@@ -414,6 +594,8 @@ function ColumnHeading({
   /** The tenant's sortable fields (REV-77). */
   sortFields: string[];
   onSort?: (field: string) => void;
+  /** Makes the column resizable. */
+  store?: ColumnWidthStore;
 }) {
   const sortField = field === "last_received_at" ? "timestamp" : field;
   const index = sort.findIndex((item) => item.field === sortField);
@@ -431,6 +613,9 @@ function ColumnHeading({
   return (
     <span
       role="columnheader"
+      data-column={store && field}
+      // Keeps the handle's name out of the heading's.
+      aria-label={store && text}
       aria-sort={
         index === 0
           ? direction === "asc"
@@ -449,8 +634,9 @@ function ColumnHeading({
           {text}
         </button>
       ) : (
-        text
+        <span className="alert-heading-text">{text}</span>
       )}
+      {store && <ColumnResizer field={field} label={label} store={store} />}
     </span>
   );
 }
@@ -464,6 +650,8 @@ function ColumnHeading({
  * Status and owner cells carry `data-field`; `changed` marks the ones the
  * assistant changed with the user's approval just now (REV-79). A row search
  * returns from before such a change shows the approved values instead.
+ * With `widths` the columns can be resized; the page that holds it can share
+ * it between tables.
  */
 export function AlertTable({
   scope,
@@ -482,6 +670,7 @@ export function AlertTable({
   label = "Alerts",
   selectAllLabel = "Select all on this page",
   changed,
+  widths,
 }: {
   scope: Scope;
   rows: RecordData[];
@@ -501,6 +690,7 @@ export function AlertTable({
   label?: string;
   selectAllLabel?: string;
   changed?: (id: string, field: ChangedField) => boolean;
+  widths?: ColumnWidthStore;
 }) {
   // Selection and row commands take the approved revision too.
   const rows = useApprovedRows(searched);
@@ -533,46 +723,32 @@ export function AlertTable({
     : narrow
       ? "g-narrow"
       : `g-full ${showControls ? "" : "g-full-no-actions"}`;
-  const widths = columns?.map((field) => (field === "message" ? 280 : 146));
   const controlsWidth = needsOpen ? 196 : 48;
-  // The default grid's fixed tracks; a hidden field drops its track.
-  const tracks = [
-    ["severity", 96],
-    ["message", 0],
-    ["display_status", 128],
-    ["timestamp", 132],
-    ...(narrow
-      ? []
-      : [
-          ["assignee_id", 150],
-          ["active_incident_id", 168],
-        ]),
-  ] as [string, number][];
-  const dropped = columns
-    ? []
-    : tracks.filter(([field]) => hidden.includes(field));
-  const gridStyle = widths
-    ? {
-        gridTemplateColumns: `18px ${widths.map((width) => `minmax(${width}px, 1fr)`).join(" ")}${showControls ? ` ${controlsWidth}px` : ""}`,
-        minWidth:
-          54 +
-          widths.reduce((total, width) => total + width + 14, 0) +
-          (showControls ? controlsWidth + 14 : 0),
-      }
-    : dropped.length
-      ? {
-          gridTemplateColumns: `18px ${tracks
-            .filter(([field]) => !hidden.includes(field))
-            .map(([, width]) => (width ? `${width}px` : "minmax(0, 1fr)"))
-            .join(" ")}${showControls ? " 48px" : ""}`,
-          minWidth: narrow
-            ? undefined
-            : dropped.reduce(
-                (total, [, width]) => total - width - 14,
-                showControls ? 1052 : 1004,
-              ),
-        }
-      : undefined;
+  // The default grid's columns; a hidden field drops out.
+  const gridColumns: GridColumn[] = columns
+    ? columns.map((field) => ({
+        field,
+        minimum: field === "message" ? 280 : 146,
+        fills: true,
+      }))
+    : [
+        { field: "severity", minimum: 96, fills: false },
+        { field: "message", minimum: showControls ? 178 : 192, fills: true },
+        { field: "display_status", minimum: 128, fills: false },
+        { field: "timestamp", minimum: 132, fills: false },
+        ...(narrow
+          ? []
+          : [
+              { field: "assignee_id", minimum: 150, fills: false },
+              { field: "active_incident_id", minimum: 168, fills: false },
+            ]),
+      ].filter(({ field }) => !hidden.includes(field));
+  const heading = (field: string) => ({
+    field,
+    sort,
+    sortFields,
+    store: widths,
+  });
   const mark = (id: string, field: ChangedField, content: React.ReactNode) =>
     changed?.(id, field) ? (
       <span
@@ -660,10 +836,13 @@ export function AlertTable({
     change(next);
   }
   return (
-    <div
-      role="table"
+    <AlertGrid
+      store={widths ?? DEFAULT_WIDTHS}
+      columns={gridColumns}
+      controlsWidth={showControls ? controlsWidth : 0}
+      sized={Boolean(columns) || hidden.length > 0}
       aria-label={label}
-      className={`table-body alert-results ${dragging ? "alert-dragging" : ""}`}
+      className={dragging ? "alert-dragging" : ""}
       onPointerDown={pressRow}
       onPointerMove={dragOver}
       onDragStart={(event) => {
@@ -675,7 +854,7 @@ export function AlertTable({
         event.stopPropagation();
       }}
     >
-      <div role="row" className={`row head ${grid}`} style={gridStyle}>
+      <div role="row" className={`row head ${grid}`}>
         <span role="columnheader">
           {selectable ? (
             <input
@@ -699,52 +878,32 @@ export function AlertTable({
         </span>
         {columns ? (
           columns.map((field) => (
-            <ColumnHeading
-              key={field}
-              field={field}
-              sort={sort}
-              sortFields={sortFields}
-              onSort={onSort}
-            />
+            <ColumnHeading key={field} {...heading(field)} onSort={onSort} />
           ))
         ) : (
           <>
             {shown("severity") && (
-              <ColumnHeading
-                field="severity"
-                sort={sort}
-                sortFields={sortFields}
-                onSort={onSort}
-              />
+              <ColumnHeading {...heading("severity")} onSort={onSort} />
             )}
-            <span role="columnheader">Alert</span>
+            <ColumnHeading {...heading("message")} label="Alert" />
             {shown("display_status") && (
-              <ColumnHeading
-                field="display_status"
-                sort={sort}
-                sortFields={sortFields}
-                onSort={onSort}
-              />
+              <ColumnHeading {...heading("display_status")} onSort={onSort} />
             )}
-            <ColumnHeading
-              field="timestamp"
-              sort={sort}
-              sortFields={sortFields}
-              onSort={onSort}
-            />
+            <ColumnHeading {...heading("timestamp")} onSort={onSort} />
             {!narrow && (
               <>
                 {shown("assignee_id") && (
                   <ColumnHeading
-                    field="assignee_id"
+                    {...heading("assignee_id")}
                     label="Ownership"
-                    sort={sort}
-                    sortFields={sortFields}
                     onSort={onSort}
                   />
                 )}
                 {shown("active_incident_id") && (
-                  <span role="columnheader">Incident</span>
+                  <ColumnHeading
+                    {...heading("active_incident_id")}
+                    label="Incident"
+                  />
                 )}
               </>
             )}
@@ -773,7 +932,6 @@ export function AlertTable({
             key={row.id}
             data-alert-id={row.id}
             className={`row arow alert-link-row ${grid} ${resolved ? "r-res" : ""} ${selected ? "r-sel" : ""}`}
-            style={gridStyle}
           >
             <span role="cell">
               {selectable && (
@@ -1029,7 +1187,7 @@ export function AlertTable({
           }
         />
       )}
-    </div>
+    </AlertGrid>
   );
 }
 

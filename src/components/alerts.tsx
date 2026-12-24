@@ -49,6 +49,7 @@ import {
 } from "./page";
 import {
   AlertTable,
+  useColumnWidths,
   BulkBar,
   QuickViews,
   composeCel,
@@ -158,6 +159,7 @@ export function AlertFeed(scope: Scope) {
   const [quickSort, setQuickSort] = useState<SortItem | null>(null);
   // Transient like the rest of the ad-hoc feed; Save as preset carries it (REV-44).
   const [groupBy, setGroupBy] = useState<GroupField | null>(null);
+  const columnWidths = useColumnWidths();
   const [snapshotVersion, setSnapshotVersion] = useState(scope.version);
   useEffect(() => {
     if (!cursor) setSnapshotVersion(scope.version);
@@ -521,6 +523,7 @@ export function AlertFeed(scope: Scope) {
           }
           hide={hide}
           changed={changed}
+          widths={columnWidths}
         />
       )}
       {showGroups && grouped.groups.length === 0 && (
@@ -580,6 +583,7 @@ export function AlertFeed(scope: Scope) {
               }}
               hide={hide}
               changed={changed}
+              widths={columnWidths}
             />
           ) : (
             <div className="alerts-empty">
