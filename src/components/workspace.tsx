@@ -294,14 +294,11 @@ export function Workspace() {
             </p>
           ) : (
             <>
-              <p
-                className="login-lead"
-                role={signedOutPage ? "status" : undefined}
-              >
-                {signedOutPage
-                  ? "You have signed out of Keep."
-                  : "Sign in with your company username and password."}
-              </p>
+              {signedOutPage && (
+                <p className="login-lead" role="status">
+                  You have signed out of Keep.
+                </p>
+              )}
               <a
                 className="btn btn-p login-button"
                 href={
@@ -352,10 +349,7 @@ export function Workspace() {
               )}
             </>
           )}
-          <p className="help">
-            Your company identity determines tenant access. Sessions last 24
-            hours.
-          </p>
+          <p className="help">Sessions last 24 hours.</p>
           <ThemeSwitch theme={theme} onToggle={toggleTheme} />
         </main>
       </div>
@@ -456,7 +450,6 @@ export function Workspace() {
           {accountOpen && (
             <div className="account-menu">
               <strong>{session.principal.display_name}</strong>
-              <span className="muted">Company account</span>
               <ThemeSwitch theme={theme} onToggle={toggleTheme} />
               <button onClick={() => void logout()}>Sign out</button>
             </div>

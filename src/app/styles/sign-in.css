@@ -13,7 +13,7 @@
 .login.sign-in {
   width: 428px;
   gap: 0;
-  padding: 34px 34px 28px;
+  padding: 34px;
 }
 .sign-in-name {
   font-size: 21px;
@@ -22,16 +22,10 @@
   letter-spacing: -0.025em;
 }
 .login.sign-in h1 {
-  margin: 30px 0 6px;
+  margin: 30px 0 20px;
   font-size: 24px;
   line-height: 1.25;
   letter-spacing: -0.025em;
-}
-.login.sign-in .sign-in-intro {
-  margin: 0 0 24px;
-  color: var(--muted);
-  font-size: 13.5px;
-  line-height: 1.6;
 }
 .sign-in-form {
   display: flex;
@@ -93,8 +87,7 @@
   color: var(--text);
   background: var(--fill);
 }
-.sign-in-eye:focus-visible,
-.sign-in-help summary:focus-visible {
+.sign-in-eye:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
@@ -143,39 +136,13 @@
   color: var(--ink-soft);
   font-size: 11.5px;
 }
-.sign-in-help {
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--border);
-  text-align: center;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-.sign-in-help summary {
-  display: inline-block;
-  list-style: none;
-  padding: 3px 4px;
-  border-radius: 4px;
-  font-weight: 500;
-  color: var(--accent);
-  cursor: pointer;
-}
-.sign-in-help summary::-webkit-details-marker {
-  display: none;
-}
-.sign-in-help summary:hover {
-  text-decoration: underline;
-}
-.login.sign-in .sign-in-help p {
-  margin: 10px 0 0;
-}
 @media (max-width: 460px) {
   .sign-in-stage {
     padding: 12px 0 4px;
     gap: 14px;
   }
   .login.sign-in {
-    padding: 28px 22px 24px;
+    padding: 28px 22px;
   }
   .login.sign-in h1 {
     margin-top: 26px;
@@ -184,9 +151,5 @@
 @media (pointer: coarse) {
   .sign-in-input {
     font-size: 16px;
-  }
-  .sign-in-help summary {
-    min-height: 44px;
-    line-height: 38px;
   }
 }
