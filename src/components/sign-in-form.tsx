@@ -130,9 +130,6 @@ export function SignInForm() {
             </div>
           </div>
           <h1 id="sign-in-title">Sign in</h1>
-          <p className="sign-in-intro">
-            Use your company username and password.
-          </p>
           {/* POST, never the default GET, so even a native submit can't put the
               password in the address, history or server logs. */}
           <form
@@ -252,13 +249,6 @@ export function SignInForm() {
               </svg>
             </button>
           </form>
-          <details className="sign-in-help">
-            <summary>Need help signing in?</summary>
-            <p>
-              For account access or password help, contact your company’s IT
-              support.
-            </p>
-          </details>
         </main>
         <ThemeSwitch theme={theme} onToggle={toggleTheme} />
       </div>

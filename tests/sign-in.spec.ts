@@ -320,10 +320,8 @@ test("the password visibility control is a labelled toggle", async ({
   await expect(
     page.getByRole("button", { name: "Hide password" }),
   ).toHaveAttribute("aria-pressed", "true");
-  await page.getByText("Need help signing in?").click();
-  await expect(
-    page.getByText("contact your company’s IT support", { exact: false }),
-  ).toBeVisible();
+  // The user removed the company-account wording and the help disclosure.
+  await expect(page.getByRole("main")).not.toContainText(/company|need help/i);
 });
 
 /** Requirements: REV-73; identity configuration 2; plan A24. A workspace
