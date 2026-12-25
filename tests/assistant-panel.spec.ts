@@ -1512,12 +1512,15 @@ test("each sent message can be copied as it was written", async ({
   ).toBeVisible();
 });
 
+const failedStep = { id: "s1", state: "failed", label: "Asked the model" };
+
 /**
- * Requirements: REV-79; assistant 10; verification Keep assistant 13. A model
- * that can't be reached ends the turn with a readable error; the user's
- * message is kept and Try again sends it again as a new message.
+ * Requirements: REV-79 (user decision 2026-12-25); assistant 4, 10; verification
+ * Keep assistant 13, 44. A model that can't be reached ends the turn with a
+ * readable error; the user's message is kept, and Try again replaces it, with
+ * the steps and the error of the attempt that failed.
  */
-test("model unavailable shows the error and Try again resends", async ({
+test("model unavailable shows the error and Try again replaces it", async ({
   page,
 }) => {
   const recorded = await setup(page, {
@@ -1526,7 +1529,8 @@ test("model unavailable shows the error and Try again resends", async ({
         ? {
             stream: sse(
               ["turn", { user_message: userMessage("u0", String(body.text)) }],
-              ["step", { id: "s1", state: "failed", label: "Asked the model" }],
+              ["step", failedStep],
+              ["message", { message: answer("a0", [], [failedStep]) }],
               [
                 "error",
                 {
@@ -1539,7 +1543,13 @@ test("model unavailable shows the error and Try again resends", async ({
           }
         : {
             stream: sse(
-              ["turn", { user_message: userMessage("u1", String(body.text)) }],
+              [
+                "turn",
+                {
+                  user_message: userMessage("u1", String(body.text)),
+                  replaced_message_ids: ["u0", "a0"],
+                },
+              ],
               ["message", { message: answer("a1", [paragraph("Back now.")]) }],
               ["done", {}],
             ),
@@ -1557,14 +1567,87 @@ test("model unavailable shows the error and Try again resends", async ({
   );
   await panel(page).getByRole("button", { name: "Try again" }).click();
   await expect(panel(page).getByText("Back now.")).toBeVisible();
+  await expect(panel(page).locator(".ai-me")).toHaveText(
+    "What changed in the last hour?",
+  );
+  await expect(panel(page).getByText("Asked the model")).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
   await expect(
     panel(page).getByRole("button", { name: "Try again" }),
   ).toHaveCount(0);
   expect(recorded.messages).toHaveLength(2);
-  expect(recorded.messages[1].body.text).toBe("What changed in the last hour?");
+  expect(recorded.messages[0].body).not.toHaveProperty("replaces_message_id");
+  expect(recorded.messages[1].body).toMatchObject({
+    text: "What changed in the last hour?",
+    replaces_message_id: "u0",
+  });
   expect(recorded.messages[1].body.command_id).not.toBe(
     recorded.messages[0].body.command_id,
   );
+});
+
+/**
+ * Requirements: REV-79 (user decision 2026-12-25); assistant 4; verification
+ * Keep assistant 44. A retry that is refused leaves the one message with the
+ * newest error, and the next Try again still replaces the first attempt. What
+ * the user wrote in between stays above it.
+ */
+test("Try again keeps one message however often it fails", async ({ page }) => {
+  const text = "What changed in the last hour?";
+  const busy = {
+    status: 429,
+    headers: { "Retry-After": "10" },
+    json: { error: { code: "assistant_busy", message: "Too many turns." } },
+  };
+  const recorded = await setup(page, {
+    turn: (body, index) =>
+      index === 0
+        ? {
+            stream: sse(
+              ["turn", { user_message: userMessage("u0", String(body.text)) }],
+              ["error", { code: "assistant_timeout", message: "" }],
+              ["done", {}],
+            ),
+          }
+        : index < 3
+          ? busy
+          : {
+              stream: sse(
+                [
+                  "turn",
+                  {
+                    user_message: userMessage("u1", String(body.text)),
+                    replaced_message_ids: ["u0"],
+                  },
+                ],
+                ["message", { message: answer("a1", [paragraph("Back.")]) }],
+                ["done", {}],
+              ),
+            },
+  });
+  await page.goto(feed);
+  await tile(page).click();
+  await composer(page).fill(text);
+  await composer(page).press("Enter");
+  const mine = panel(page).locator(".ai-me");
+  const again = panel(page).getByRole("button", { name: "Try again" });
+  await expect(panel(page).getByText("That took too long")).toBeVisible();
+
+  await again.click();
+  await expect(panel(page).getByText("The assistant is busy")).toBeVisible();
+  await expect(panel(page).getByText("That took too long")).toHaveCount(0);
+  await expect(mine).toHaveText([text]);
+
+  await composer(page).fill("And who is on call?");
+  await composer(page).press("Enter");
+  await expect(mine).toHaveText([text, "And who is on call?Not sent"]);
+
+  await again.first().click();
+  await expect(panel(page).getByText("Back.")).toBeVisible();
+  await expect(mine).toHaveText(["And who is on call?Not sent", text]);
+  expect(
+    recorded.messages.map((item) => item.body.replaces_message_id),
+  ).toEqual([undefined, "u0", undefined, "u0"]);
 });
 
 /**

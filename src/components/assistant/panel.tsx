@@ -60,11 +60,20 @@ interface Turn {
   steps: Step[];
   stored: boolean;
   answered: boolean;
+  /** What this turn tries again: hidden while it runs, back if it isn't stored. */
+  replaces?: Attempt;
+}
+/** A stored message whose turn failed, and the reply that turn kept, if the
+ * stream told it. */
+interface Attempt {
+  message: string;
+  reply?: string;
 }
 /** A message's command identity and context, sent again exactly. */
 interface Resend {
   command_id: string;
   context: ScreenContext;
+  replaces_message_id?: string;
 }
 interface Notice {
   key: string;
@@ -84,8 +93,9 @@ interface Notice {
   /** The server may have stored the message: Try again resends it as it was,
    * so a stored turn replays instead of running twice. */
   resend?: Resend;
+  /** The stored attempt Try again replaces (assistant 4). */
+  failed?: Attempt;
   steps?: Step[];
-  retried?: boolean;
 }
 
 const upsert = <T extends { id: string }>(list: T[], value: T) => {
@@ -841,17 +851,12 @@ export function AssistantPanel({
     const text = raw.trim();
     if (!text || text.length > MAX_MESSAGE || turnRef.current) return;
     if (retryOf)
-      setNotices((list) =>
-        list
-          .filter((notice) => notice.key !== retryOf.key || !notice.userText)
-          .map((notice) =>
-            notice.key === retryOf.key ? { ...notice, retried: true } : notice,
-          ),
-      );
+      setNotices((list) => list.filter((notice) => notice.key !== retryOf.key));
     const key = crypto.randomUUID();
     const sent: Resend = retryOf?.resend ?? {
       command_id: crypto.randomUUID(),
       context: retryOf?.context ?? screen.context,
+      replaces_message_id: retryOf?.failed?.message,
     };
     const local: Turn = {
       key,
@@ -860,6 +865,7 @@ export function AssistantPanel({
       steps: [],
       stored: false,
       answered: false,
+      replaces: retryOf?.failed,
     };
     turnRef.current = local;
     setTurn(local);
@@ -876,6 +882,9 @@ export function AssistantPanel({
       truncated = false,
       done = false;
     let steps: Step[] = [];
+    // What Try again replaces if this turn fails: the attempt it stored, or
+    // else the one it was itself trying again.
+    let attempt = retryOf?.failed;
     let failed: Omit<Notice, "key" | "after" | "context"> | undefined;
     // Only a refusal before the stream proves the message wasn't stored.
     let definite = false;
@@ -898,15 +907,36 @@ export function AssistantPanel({
       done = await sendMessage(
         tenantId,
         chat,
-        { command_id: sent.command_id, text, context: sent.context },
+        { ...sent, text },
         csrf,
         abort.signal,
         {
-          onTurn(message, cancelled) {
+          onTurn(message, cancelled, replaced) {
             if (!current()) return;
             stored = true;
             lastId = message.id;
-            setMessages((list) => upsert(list, message));
+            attempt = { message: message.id };
+            if (replaced.length) {
+              // What stood after the failed attempt now follows what was
+              // before it.
+              const before = new Map<string, string>();
+              let kept = "";
+              for (const item of messagesRef.current)
+                if (replaced.includes(item.id)) before.set(item.id, kept);
+                else kept = item.id;
+              setNotices((list) =>
+                list.map((notice) => ({
+                  ...notice,
+                  after: before.get(notice.after) ?? notice.after,
+                })),
+              );
+            }
+            setMessages((list) =>
+              upsert(
+                list.filter((item) => !replaced.includes(item.id)),
+                message,
+              ),
+            );
             // Writing again cancelled the cards that waited (REV-81): only
             // the card this message leads to can be approved.
             if (cancelled.length)
@@ -928,6 +958,7 @@ export function AssistantPanel({
             if (!current()) return;
             answered = true;
             lastId = message.id;
+            if (attempt) attempt = { ...attempt, reply: message.id };
             setMessages((list) => upsert(list, message));
             setTurn((value) =>
               value?.key === key ? { ...value, answered: true } : value,
@@ -1001,9 +1032,11 @@ export function AssistantPanel({
       const notice: Notice = {
         ...failed,
         key,
-        after: lastId,
+        // A retry that wasn't stored leaves the first attempt where it was.
+        after: !stored && retryOf?.failed ? retryOf.after : lastId,
         context: sent.context,
-        userText: stored ? undefined : text,
+        userText: stored || attempt ? undefined : text,
+        failed: attempt,
         // A resent message stays resent: its first try may still be stored.
         resend: stored || (definite && !retryOf?.resend) ? undefined : sent,
         steps: answered ? undefined : steps,
@@ -1216,6 +1249,9 @@ export function AssistantPanel({
   ).filter((item) => canChange || !item.change);
   const roleLabel = `${tenant.role === "view" ? "View" : tenant.role === "admin" ? "Admin" : "Edit"} access`;
   const known = new Set(messages.map((item) => item.id));
+  // Try again shows its message in place of the attempt that failed.
+  const retried = turn && !turn.stored ? turn.replaces : undefined;
+  const hidden = new Set([retried?.message, retried?.reply]);
 
   function card(proposal: Proposal) {
     return (
@@ -1260,7 +1296,7 @@ export function AssistantPanel({
             </div>
           </div>
         )}
-        {copy.retry && notice.retryText && !notice.retried && (
+        {copy.retry && notice.retryText && (
           <div>
             <button
               type="button"
@@ -1573,7 +1609,7 @@ export function AssistantPanel({
             {noticesAfter("")}
             {messages.map((item, index) => (
               <Fragment key={item.id}>
-                {item.role === "user" ? (
+                {hidden.has(item.id) ? null : item.role === "user" ? (
                   <Mine text={item.text} selected={item.selected_alerts} />
                 ) : (
                   <div className="ai-msg">
