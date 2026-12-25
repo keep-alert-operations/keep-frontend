@@ -411,8 +411,9 @@ export interface TurnHandlers {
   /**
    * The message is stored. `cancelled` names the waiting proposals it
    * cancelled (REV-81): IDs only, so the panel marks those cards itself.
+   * `replaced` names the messages of the failed attempt it took the place of.
    */
-  onTurn: (message: Message, cancelled: string[]) => void;
+  onTurn: (message: Message, cancelled: string[], replaced: string[]) => void;
   onStep: (step: Step) => void;
   onMessage: (message: Message) => void;
   /** `replaced` names the waiting proposals the new one replaced (REV-81). */
@@ -433,7 +434,13 @@ export interface TurnHandlers {
 export async function sendMessage(
   tenantId: string,
   chatId: string,
-  body: { command_id: string; text: string; context: ScreenContext },
+  body: {
+    command_id: string;
+    text: string;
+    context: ScreenContext;
+    /** Try again: the message whose turn failed (assistant 4). */
+    replaces_message_id?: string;
+  },
   csrf: string,
   signal: AbortSignal,
   handlers: TurnHandlers,
@@ -509,13 +516,17 @@ export async function sendMessage(
         return;
       }
       if (!data || typeof data !== "object") return;
-      const cancelled = Array.isArray(data.cancelled_proposal_ids)
-        ? data.cancelled_proposal_ids.filter(
-            (id): id is string => typeof id === "string",
-          )
-        : [];
+      const ids = (value: unknown) =>
+        Array.isArray(value)
+          ? value.filter((id): id is string => typeof id === "string")
+          : [];
+      const cancelled = ids(data.cancelled_proposal_ids);
       if (event.type === "turn" && data.user_message) {
-        handlers.onTurn(data.user_message as Message, cancelled);
+        handlers.onTurn(
+          data.user_message as Message,
+          cancelled,
+          ids(data.replaced_message_ids),
+        );
         // Too many cancelled cards to name: read the chat after the turn.
         if (data.cancelled_proposals_truncated === true)
           handlers.onTruncated("");

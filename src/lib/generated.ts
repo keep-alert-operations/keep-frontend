@@ -3314,6 +3314,8 @@ export interface components {
       /** Text */
       text: string;
       context: components["schemas"]["ScreenContext"];
+      /** Replaces Message Id */
+      replaces_message_id?: string | null;
     };
     /** MetadataEdit */
     MetadataEdit: {
